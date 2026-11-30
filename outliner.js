@@ -1,4 +1,4 @@
-/* Outliner version 1.24.1 | apiVersion 1. Classic, single-instance mountable module. */
+/* Outliner version 1.24.7 | apiVersion 1. Classic, single-instance mountable module. */
 (function () {
 // One DOM-only numeric lifecycle, shared by the editor and optional shell adapters.
 function createNumericStepper(config){
@@ -538,17 +538,13 @@ const ipadCSS = String.raw`
 .moa-outliner.ipad-safari .ic:active{color:var(--ink)!important;border-color:var(--line)!important}
 .moa-outliner.ipad-safari .kids{padding-left:36px}
 .moa-outliner.ipad-safari .row{padding-block:calc(var(--bh) * .075)}
-.moa-outliner.ipad-safari .arrow,.moa-outliner.ipad-safari .dots{top:calc(var(--bh) * .075);opacity:1}
-.moa-outliner.ipad-safari .arrow.open{transform:none}
 /* 48px nesting: centers fall between 1px guide centers at -84.5/-36.5/+11.5px. */
-.moa-outliner.ipad-safari .dots{left:-71px}
+.moa-outliner.ipad-safari .dots{left:-71px;top:calc(var(--bh) * .075)}
 /* Owner-approved V1.1: full glyph/width scale; vertical target fits the accepted first-line pitch. */
-.moa-outliner.ipad-safari{--arrow-width:20px}
-.moa-outliner.ipad-safari .arrow{left:-22.5px;font-size:32.5px;top:0;height:calc(var(--bh) * 1.15)}
+.moa-outliner.ipad-safari{--arrow-width:20px;--row-control-opacity:1}
+.moa-outliner.ipad-safari .arrow{left:-22.5px;height:calc(var(--bh) * 1.15)}
 /* Owner-approved iPad gutter: give the outermost More button room while retaining guide/control geometry. */
 @container moa-outline (max-width:700px){.moa-outliner.ipad-safari .sheet,.moa-outliner.ipad-safari .head{--gutter-padding:80px}}
-.moa-outliner.ipad-safari .arrow span{display:block;line-height:1}
-.moa-outliner.ipad-safari .arrow.open span{transform:rotate(90deg)}
 .moa-outliner.touch-moving .row.dragging,.moa-outliner.touch-moving .row.dragging *{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 `;
 const css = String.raw`/* REQUIREMENT (full width layout): the toolbar and breadcrumb row span the whole app width and the outline scrollbar sits at the far right edge of the app.
@@ -622,7 +618,9 @@ const css = String.raw`/* REQUIREMENT (full width layout): the toolbar and bread
 .moa-outliner .map-reveal-flash{position:absolute;inset:0;border-radius:inherit;pointer-events:none}
 .moa-outliner .head:has(>.map-reveal-flash){position:relative;border-radius:6px}
 .moa-outliner :is(.row,.head,.photo-row):has(>.map-reveal-flash){isolation:isolate}
-.moa-outliner .dots{position:absolute;left:-47px;top:0;width:21px;height:var(--bh);display:flex;align-items:center;justify-content:center;background:none;border:0;color:var(--mute);cursor:pointer;padding:0;opacity:0}
+.moa-outliner :is(.dots,.arrow){position:absolute;top:0;height:var(--bh);display:flex;align-items:center;justify-content:center;background:none;border:0;color:var(--mute);cursor:pointer;padding:0;opacity:var(--row-control-opacity,0)}
+.moa-outliner .row:hover :is(.dots,.arrow),.moa-outliner :is(.dots,.arrow):focus-visible{opacity:1}
+.moa-outliner .dots{left:-47px;width:21px}
 .moa-outliner .dots>span{flex:none;width:24px;aspect-ratio:1;display:grid;place-items:center;border-radius:50%;pointer-events:none}
 .moa-outliner .dots>span::before{
   --dot-spacing:4.75px;
@@ -632,7 +630,6 @@ const css = String.raw`/* REQUIREMENT (full width layout): the toolbar and bread
 @media(forced-colors:active){.moa-outliner .dots>span::before{forced-color-adjust:none;color:ButtonText}}
 .moa-outliner .dots:focus-visible{outline:none}
 .moa-outliner .dots:focus-visible>span{outline:1px solid var(--accent);outline-offset:3px}
-.moa-outliner .row:hover .dots,.moa-outliner .dots:focus-visible{opacity:1}
 /* Pointer feedback shares the shell palette; menu state does not change these hit boxes. */
 @media(hover:hover){.moa-outliner #ol-moreBtn:enabled:hover{background:var(--halo);color:var(--ink);border-color:var(--line)}.moa-outliner .dots:enabled:hover{color:var(--ink)}.moa-outliner .dots:enabled:hover>span{background:var(--halo)}}
 .moa-outliner .dots:enabled:active{color:var(--ink)}
@@ -648,10 +645,13 @@ const css = String.raw`/* REQUIREMENT (full width layout): the toolbar and bread
 .moa-outliner .menu .child-row-toggle:not([hidden]){display:flex;align-items:center;white-space:nowrap}
 .moa-outliner .menu .child-row-toggle::before{content:"";flex:0 0 1em}
 .moa-outliner .menu .child-row-toggle[aria-pressed="true"]::before{content:"✓" / ""}
-.moa-outliner .arrow{position:absolute;left:-13px;top:0;width:var(--arrow-width);height:var(--bh);flex:none;display:flex;align-items:center;justify-content:center;line-height:1;background:none;border:0;color:var(--mute);cursor:pointer;padding:0;font-size:26px;opacity:0;transition:transform .12s,opacity .12s}
-.moa-outliner .row:hover .arrow,.moa-outliner .arrow:focus-visible{opacity:1}
-.moa-outliner:not(.ipad-safari) .arrow span{display:block;line-height:1;transition:transform .12s}
-.moa-outliner:not(.ipad-safari) .arrow.open span{transform:rotate(90deg)}.moa-outliner .arrow.hide{visibility:hidden}
+.moa-outliner .arrow{left:-13px;width:var(--arrow-width);flex:none;font-size:26px;transition:opacity .12s}
+.moa-outliner .arrow svg{display:block;flex:none;width:1em;height:1em;pointer-events:none;transition:transform 200ms ease}
+.moa-outliner .arrow.open svg{transform:rotate(90deg)}
+.moa-outliner .arrow.hide{visibility:hidden}
+.moa-outliner .focus-outgoing{position:fixed;overflow:hidden;z-index:5;pointer-events:none}
+.moa-outliner .focus-outgoing>.row{position:absolute}
+.moa-outliner .focus-outgoing *{pointer-events:none!important}
 .moa-outliner .bullet{width:var(--bullet-width);height:var(--bh);flex:none;display:flex;align-items:center;justify-content:center;cursor:pointer}
 .moa-outliner .bullet i{width:7px;height:7px;border-radius:50%;background:var(--ink);opacity:.75}
 .moa-outliner .bullet:hover i{opacity:1}
@@ -1080,6 +1080,7 @@ function ownsEvent(e, historyShortcut = false) {
 function destroy() {
   if (destroyed) return;
   clearRevealHighlight();
+  clearFocusMotion();
   cancelPhotoSort(); cleanupViewer(); removePhotoPreviews(container); photoObserver.disconnect(); photoService.close();
   depthController?.dispose();endAdjustment();numericBindings.forEach(b=>b.dispose());numericSelection.dispose();cancelTouch('destroy'); destroyed = true; lastOwnedInteraction = historyShortcutOwned = false;
   historyHost = null; hist.length = 0; typingSnapshot = null; historyBusy = historyPreparing = historyComposing = false;
@@ -1876,6 +1877,7 @@ function keepSheetPosition(update, anchorId, fallbackToTop = false) {
 
 let renderedZoomId;
 function render(focusId, pos, {anchorId, restoringHistory = false, keepPosition = true, fallbackToTop = false} = {}) {
+  clearFocusMotion();
   const sameView = keepPosition && zoom.id === renderedZoomId;
   const draw = () => drawOutline(restoringHistory ? undefined : anchorId);
   if (sameView) keepSheetPosition(draw, anchorId ?? focusId, fallbackToTop);
@@ -1962,6 +1964,123 @@ function navigate(n) {
   sOver.clear();
   render();
 }
+const FOCUS_MOTION = {duration:180, easing:'ease-out', id:'outliner-focus'};
+let focusMotion = null;
+function clearFocusMotion() {
+  if (!focusMotion) return;
+  const {layer, animations} = focusMotion;
+  focusMotion = null;
+  layer.remove();
+  animations.forEach(animation => animation.cancel());
+}
+
+function focusGeometry() {
+  const {left, top, width, height} = treeEl.getBoundingClientRect(), viewport = window.visualViewport;
+  return [left, top, width, height, treeEl.scrollTop, treeEl.scrollLeft,
+    viewport?.offsetLeft, viewport?.offsetTop, viewport?.width, viewport?.height, viewport?.scale];
+}
+
+function checkFocusGeometry() {
+  if (focusMotion && focusGeometry().some((value, index) => value !== focusMotion.geometry[index])) clearFocusMotion();
+}
+
+function visibleFocusSheet() {
+  const sheet = treeEl.getBoundingClientRect(), viewport = window.visualViewport;
+  if (!viewport) return sheet;
+  const left = Math.max(sheet.left, viewport.offsetLeft), top = Math.max(sheet.top, viewport.offsetTop);
+  const right = Math.min(sheet.right, viewport.offsetLeft + viewport.width);
+  const bottom = Math.min(sheet.bottom, viewport.offsetTop + viewport.height);
+  return {left, top, right, bottom, width:Math.max(0, right - left), height:Math.max(0, bottom - top)};
+}
+
+function copyOutgoingRow(row, rect, clip) {
+  const copy = row.cloneNode(true);
+  for (const element of copy.querySelectorAll('[id],[data-id]')) {
+    element.removeAttribute('id');
+    element.removeAttribute('data-id');
+  }
+  const fields = row.querySelectorAll('textarea');
+  copy.querySelectorAll('textarea').forEach((field, index) => { field.value = fields[index].value; });
+  const previews = row.querySelectorAll('canvas');
+  copy.querySelectorAll('canvas').forEach((canvas, index) => {
+    const preview = previews[index];
+    if (preview.width && preview.height) canvas.getContext('2d').drawImage(preview, 0, 0);
+  });
+  Object.assign(copy.style, {left:(rect.left - clip.left) + 'px', top:(rect.top - clip.top) + 'px', width:rect.width + 'px'});
+  return copy;
+}
+
+function captureFocusMotion(n, row) {
+  const editor = row.querySelector('.tw')._nodeEditor;
+  const origin = (n.photos ? editor.host : editor.title).getBoundingClientRect();
+  const clip = visibleFocusSheet();
+  if (!clip.width || !clip.height || origin.bottom <= clip.top || origin.top >= clip.bottom) return null;
+  const branch = row.parentElement;
+  const layer = el('div', 'focus-outgoing'), positions = new Map();
+  layer.inert = true;
+  layer.setAttribute('aria-hidden', 'true');
+  Object.assign(layer.style, {left:clip.left + 'px', top:clip.top + 'px', width:clip.width + 'px', height:clip.height + 'px'});
+  const rows = [...els];
+  // Rows are in visual order. Skip the scrolled-off prefix before measuring or copying visible rows.
+  let start = 0, end = rows.length;
+  while (start < end) {
+    const middle = (start + end) >>> 1;
+    if (rows[middle][1].getBoundingClientRect().bottom <= clip.top) start = middle + 1;
+    else end = middle;
+  }
+  for (let index = start; index < rows.length; index++) {
+    const [node, item] = rows[index], rect = item.getBoundingClientRect();
+    if (rect.top >= clip.bottom) break;
+    if (node === n) continue;
+    if (branch.contains(item)) positions.set(node.id, rect);
+    else layer.append(copyOutgoingRow(item, rect, clip));
+  }
+  return {origin, layer, positions};
+}
+
+function navigateFromBullet(n, row) {
+  clearFocusMotion();
+  let capture;
+  if (typeof row.animate === 'function') {
+    try { capture = captureFocusMotion(n, row); } catch { /* Navigation is independent of the visual capture. */ }
+  }
+  navigate(n);
+  if (zoom !== n) return;
+  // A bullet opens a new list. Start at its first child even when the source sheet was scrolled.
+  treeEl.scrollTop = 0;
+  if (!capture) return;
+  const {origin, layer, positions} = capture;
+  const state = focusMotion = {layer, animations:[], geometry:focusGeometry()};
+  const {animations} = state;
+  const clip = visibleFocusSheet();
+  const heading = headBinding.host;
+  // Use the title as the alignment point, and carry its controls with it.
+  const targets = [[heading, origin, (n.photos ? heading : titleEl).getBoundingClientRect()]];
+  for (const [node, item] of els) {
+    const rect = item.getBoundingClientRect();
+    if (rect.top >= clip.bottom) break;
+    if (rect.bottom > clip.top) targets.push([item, positions.get(node.id), rect]);
+  }
+  try {
+    for (const [element, from, to] of targets) {
+      if (!from) animations.push(element.animate([{opacity:0}, {opacity:0, offset:.68}, {opacity:1}], FOCUS_MOTION));
+      else if (from.left !== to.left || from.top !== to.top) {
+        animations.push(element.animate([
+          {transform:`translate(${from.left - to.left}px, ${from.top - to.top}px)`}, {transform:'none'}
+        ], FOCUS_MOTION));
+      }
+    }
+    if (layer.childElementCount) {
+      container.append(layer);
+      // Let the moving branch read clearly while the outgoing text crosses behind it.
+      animations.push(layer.animate([{opacity:1}, {opacity:0, offset:.76}, {opacity:0}], FOCUS_MOTION));
+    }
+    Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+      if (focusMotion === state) clearFocusMotion();
+    });
+  } catch { clearFocusMotion(); }
+}
+const REVEAL_HOLD_MS = 100, REVEAL_FADE_MS = 500;
 let revealHighlight = null;
 function clearRevealHighlight() {
   if (!revealHighlight) return;
@@ -1970,7 +2089,7 @@ function clearRevealHighlight() {
   revealHighlight = null;
 }
 // Reveal through the nearest enclosing Focus, keeping its expansion visit local.
-function revealNode(id, photoId) {
+function revealNode(id, photoId, holdUntil) {
   if (destroyed || historyComposing || !Number.isSafeInteger(id)) return false;
   const node = find(root, id);
   const photoIndex = photoId === undefined ? -1 : node?.photos?.findIndex(photo => photo.id === photoId) ?? -1;
@@ -2014,11 +2133,16 @@ function revealNode(id, photoId) {
     marker.setAttribute('aria-hidden', 'true');
     const highlightHost = photoId === undefined ? row : target.closest('.photo-row');
     highlightHost.prepend(marker);
+    const duration = REVEAL_HOLD_MS + REVEAL_FADE_MS;
     const highlight = revealHighlight = marker.animate([
       {opacity:1, offset:0},
-      {opacity:1, offset:1/6},
+      {opacity:1, offset:REVEAL_HOLD_MS / duration},
       {opacity:0, offset:1}
-    ], {duration:600, id:'map-reveal-highlight'});
+    ], {duration, id:'map-reveal-highlight'});
+    if (holdUntil) {
+      highlight.pause();
+      holdUntil.then(() => { if (revealHighlight === highlight) highlight.play(); });
+    }
     highlight.onfinish = () => { if (revealHighlight === highlight) clearRevealHighlight(); };
   });
   return true;
@@ -2078,10 +2202,10 @@ function updateChevron(arrow, node) {
 }
 function createNodeControls(getNode, focused = false) {
   const arrow = el('button', 'arrow'), more = el('button', 'dots');
-  const chevron = el('span'), dots = el('span');
-  chevron.textContent = '▸'; chevron.setAttribute('aria-hidden', 'true');
+  arrow.innerHTML = '<svg viewBox="0 0 26 26" fill="currentColor" aria-hidden="true"><path d="M8.5 8L17.5 13L8.5 18Z"/></svg>';
+  const dots = el('span');
   dots.setAttribute('aria-hidden', 'true');
-  arrow.appendChild(chevron); more.appendChild(dots);
+  more.appendChild(dots);
   arrow.type = more.type = 'button';
   if (!focused) arrow.tabIndex = more.tabIndex = -1;
   arrow.title = 'Collapse / expand (Ctrl+click: all levels)';
@@ -2094,8 +2218,18 @@ function createNodeControls(getNode, focused = false) {
     const node = getNode();
     if (!realChildren(node).length) return;
     const open = !isOpen(node);
+    // The header keeps its SVG. A sheet redraw replaces the row SVG, so carry its current angle across.
+    const angle = focused ? null : getComputedStyle(arrow.firstElementChild).transform;
     if (e.ctrlKey || e.metaKey) setOpen(node, open); else setNodeOpen(node, open);
     render(undefined, undefined, {anchorId:node.id});
+    const svg = angle && els.get(node)?.querySelector('.arrow svg');
+    if (svg) {
+      svg.style.transition = 'none';
+      svg.style.transform = angle;
+      getComputedStyle(svg).transform;
+      svg.style.removeProperty('transform');
+      svg.style.removeProperty('transition');
+    }
   };
   // The ... button on each bullet opens the bullet menu. DO NOT add mousedown preventDefault to it or to the triangle (rejected, see summary at the top).
   more.onclick = e => { e.stopPropagation(); openMenu(getNode(), more); };
@@ -2110,7 +2244,7 @@ function row(n, inSel, d) {
   const {more, arrow} = createNodeControls(() => n);
   const bu = el('a', 'bullet' + (n.children.length && !isOpen(n) ? ' closed' : '')); bu.innerHTML = '<i></i>'; bu.title = 'Zoom in';
   // Owner V1.1 exception: bullet navigation opens the view without starting text entry.
-  bu.onclick = () => navigate(n);
+  bu.onclick = () => navigateFromBullet(n, r);
   const tw = el('div', 'tw'); bindNodeEditor(tw, n);
   bu.draggable = true;
   bu.ondragstart = e => { dragSet = sel.has(n) ? roots() : [n]; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', toText(dragSet)); e.dataTransfer.setDragImage(r, 10, 10); r.classList.add('dragging'); };
@@ -2219,6 +2353,15 @@ function pick(n, e) {
 // follows the last child of a deeper branch, moving the pointer left/right picks which level the item lands on
 // (sibling of the row above, of its parent, of its grandparent, ...), like WorkFlowy.
 const treeEl = container.querySelector('#ol-tree'), dropLine = el('div', 'dropline');
+listen(document, 'pointerdown', clearFocusMotion, true);
+listen(document, 'keydown', clearFocusMotion, true);
+listen(document, 'visibilitychange', clearFocusMotion);
+listen(window, 'resize', checkFocusGeometry);
+listen(window, 'scroll', checkFocusGeometry, {capture:true, passive:true});
+if (window.visualViewport) {
+  listen(window.visualViewport, 'resize', checkFocusGeometry);
+  listen(window.visualViewport, 'scroll', checkFocusGeometry);
+}
 container.appendChild(dropLine);
 let dropT = null, dropIn = null;
 const depthOf = n => { let d = 0; for (let x = par.get(n); x && x !== zoom; x = par.get(x)) d++; return d; };
@@ -3270,9 +3413,11 @@ const refit = () => {
   if (refitRaf) return;
   refitRaf = requestAnimationFrame(() => {
     refitRaf = 0;
+    checkFocusGeometry();
     const width = container.getBoundingClientRect().width, treeWidth = treeEl.getBoundingClientRect().width;
     if (!width || !treeWidth) { refitWidth = refitTreeWidth = null; return; }
     if (!refitFontDirty && width === refitWidth && treeWidth === refitTreeWidth) return;
+    clearFocusMotion();
     paneLayout(); resizeCrumbs();
     const textareas = [...container.querySelectorAll('#ol-tree textarea[data-id], #ol-head textarea')];
     // Preserve a visible row while sequentially measuring a scrolled sheet.
@@ -3938,5 +4083,5 @@ if (!persistRequested) {
 initializePublication();
 return { on, getSnapshot, revealNode, acquirePhoto: photoService.acquire, getSearchQuery, destroy, showToast: toast, reportSaveFailure, setPaneMode, commitHostHistory, runHistory, setPinnedFocus, beginHostAdjustment, endHostAdjustment };
 }
-window.Outliner = { version: '1.24.1', apiVersion: 1, capabilities: ['outline-reveal-v1', 'zoom-to-node-v1', 'snapshot-v1', 'photo-attachments-v1', 'node-title-lines', 'change-event', 'toggle-event', 'zoom-event', 'storage-feedback', 'toast-v1', 'pane-controls', 'header-content', 'host-history', 'pin-focus-menu-v1', 'outline-focus-history-v1', 'focus-collapse-v1', 'focus-expansion-v1', 'search-query-v1', 'node-presentation-v1', 'node-presentation-v2', 'node-presentation-v3', 'numeric-stepper-v1', 'numeric-select-all-v1', 'numeric-input-commit-v1', 'adjustment-history-v1', 'expansion-level-event-v1'], createNumericStepper, bindNumericInputs, mount };
+window.Outliner = { version: '1.24.7', apiVersion: 1, capabilities: ['outline-reveal-v1', 'zoom-to-node-v1', 'snapshot-v1', 'photo-attachments-v1', 'node-title-lines', 'change-event', 'toggle-event', 'zoom-event', 'storage-feedback', 'toast-v1', 'pane-controls', 'header-content', 'host-history', 'pin-focus-menu-v1', 'outline-focus-history-v1', 'focus-collapse-v1', 'focus-expansion-v1', 'search-query-v1', 'node-presentation-v1', 'node-presentation-v2', 'node-presentation-v3', 'numeric-stepper-v1', 'numeric-select-all-v1', 'numeric-input-commit-v1', 'adjustment-history-v1', 'expansion-level-event-v1'], createNumericStepper, bindNumericInputs, mount };
 })();
