@@ -75,8 +75,6 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans
 #map-options .square-reset{width:40px;display:flex;align-items:center;justify-content:center;padding:0}
 #download-pdf{display:block}
 #download-pdf[hidden]~#settings-controls>.pdf-divider{display:none}
-#pdf-ready{display:flex;gap:8px;margin-top:8px}
-#map-options #pdf-ready .shell-button{flex:1;width:auto;display:grid;place-items:center;text-decoration:none}
 #divider{position:absolute;top:0;bottom:0;width:var(--divider-target-width,12px);z-index:24;cursor:ew-resize;touch-action:none;outline:0}
 #divider::after{content:"";position:absolute;top:0;bottom:0;left:var(--divider-line-left,5px);width:2px;background:var(--line)}
 #divider:hover::after,#divider:focus-visible::after,.resizing #divider::after{background:var(--accent)}
@@ -190,10 +188,6 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans
       <button id="map-more" class="shell-button" aria-label="Mind Map Layout" aria-expanded="false" aria-controls="map-options">⋯</button>
       <div id="map-options" hidden>
         <button id="download-pdf" class="shell-button" hidden>Download PDF</button>
-        <div id="pdf-ready" hidden>
-          <a id="save-pdf" class="shell-button">Save PDF</a>
-          <a id="open-pdf" class="shell-button" target="_blank" rel="noopener">Open PDF</a>
-        </div>
         <div id="settings-controls" hidden>
           <div class="sep pdf-divider" role="separator"></div>
           <div class="section-title scale-option" hidden>Branch Scale</div>
@@ -246,7 +240,7 @@ if(ipadSafariShell)document.documentElement.classList.add('ipad-safari-shell');
    A tag or full commit is a pin; @main/@latest is floating. No fallback version. */
 const MODULES = {
   outliner: { src: './outliner.js', v: '1.26.3' },
-  mindmap: { src: './mindmap.js', v: '1.21.8' }
+  mindmap: { src: './mindmap.js', v: '1.21.9' }
 };
 // BEGIN SYNC FILTER
 function projectOutline(snapshot, syncCollapse, syncFocus, presentationSupported = true, sharedFocusCollapse = false) {
@@ -505,7 +499,7 @@ function createMapFocusController(){
   const state={syncFocus:saved.syncFocus};
   const validTopics=value=>Array.isArray(value)&&value.every(view=>view&&Number.isSafeInteger(view.subjectId)&&typeof view.active==='boolean'&&Array.isArray(view.ids)&&view.ids.every(Number.isSafeInteger));
   const initialTopicViews=read('moa:workspace:topics',null,value=>value===null||validTopics(value));
-  let descriptor=null,generation=0,scopeRevision=0,fitIntent=null,scopeKey=null,pickerSubject=null;
+  let descriptor=null,generation=0,fitIntent=null,scopeKey=null,pickerSubject=null;
   const subjectButton=$('subject-button'),picker=$('lecture-picker'),dialog=$('lecture-dialog'),list=$('lecture-list');
   const removers=[];
   function listen(target,type,handler){target.addEventListener(type,handler);removers.push(()=>target.removeEventListener(type,handler));}
@@ -631,17 +625,24 @@ function createMapFocusController(){
     for(const row of subjectList.children)if(!commitSubjectName(row))return false;
     return true;
   }
-  function closeSubjectManager(){
+  function closeSubjectManager(restore=true){
     if(!commitSubjectNames())return;
-    manager.close();focusQuietly(subjectButton);
+    manager.close();if(restore)focusQuietly(subjectButton);
+  }
+  function listenBackdropDismiss(modal,onDismiss){
+    let backdropPressed=false;
+    const outside=(event,rect=modal.getBoundingClientRect())=>event.target===modal&&(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom);
+    listen(modal,'pointerdown',event=>{backdropPressed=outside(event);});
+    listen(modal,'click',event=>{if(!backdropPressed)return;backdropPressed=false;if(outside(event))onDismiss();});
   }
   function openSubjectManager(){
     if(manager.open)return;
     subjectList.replaceChildren();reconcileSubjects();
     manager.showModal();focusQuietly($('subject-manager-title'));
   }
-  listen(manager,'cancel',event=>{event.preventDefault();closeSubjectManager();});
-  listen(manager.querySelector('form'),'submit',event=>{event.preventDefault();closeSubjectManager();});
+  listenBackdropDismiss(manager,()=>closeSubjectManager(false));
+  listen(manager,'cancel',event=>{event.preventDefault();closeSubjectManager(true);});
+  listen(manager.querySelector('form'),'submit',event=>{event.preventDefault();closeSubjectManager(true);});
   listen(subjectList,'focusin',event=>{
     const input=event.target;
     if(input.matches('input[type=text]')&&input.value===input.dataset.saved&&/^subject [1-9]\d*$/.test(subjectNameKey(input.value))){
@@ -709,10 +710,10 @@ function createMapFocusController(){
     syncLectureApply();
     dialog.showModal();focusQuietly($('lecture-title'));
   });
+  listenBackdropDismiss(dialog,()=>closePicker(false));
   listen(dialog,'click',event=>{
     const action=event.target.dataset.lectures;
     if(action){list.querySelectorAll('input').forEach(input=>input.checked=action==='all');syncLectureApply();}
-    if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)closePicker(false);}
   });
   listen(dialog,'cancel',event=>{event.preventDefault();closePicker(true);});
   listen(dialog.querySelector('form'),'submit',event=>{
@@ -733,7 +734,7 @@ function createMapFocusController(){
     const current=outline.getWorkspace();
     const key=JSON.stringify([current.subjectId,state.syncFocus?[current.zoomId,current.topicViews]:null]);
     if(key===scopeKey)return;
-    scopeKey=key;cancelNodeZoom();clearPreparedPdf();generation++;scopeRevision++;
+    scopeKey=key;cancelNodeZoom();generation++;
     fitIntent={projection:null,dispatch:null};
   }
   function cancelFit(){generation++;fitIntent=null;}
@@ -753,7 +754,7 @@ function createMapFocusController(){
       if(result&&typeof result.then==='function')Promise.resolve(result).then(completed).catch(failed);else completed();
     }catch(error){failed(error);}
   }
-  return{initialTopicViews,legacyTopicExclusions:saved.excluded,initialize,restored,confirmClear,topAction,acknowledge,updateOutlineFocus,cancelFit,suspendFit,flushFit,dispose,get generation(){return generation;},get scopeRevision(){return scopeRevision;},get value(){return {...state};}};
+  return{initialTopicViews,legacyTopicExclusions:saved.excluded,initialize,restored,confirmClear,topAction,acknowledge,updateOutlineFocus,cancelFit,suspendFit,flushFit,dispose,get generation(){return generation;},get value(){return {...state};}};
 }
 const mapFocus=createMapFocusController();
 function composeHistoryHost(){
@@ -1403,57 +1404,17 @@ function showAppNotice(message){
   if(outline&&window.Outliner.capabilities.includes('toast-v1')&&typeof outline.showToast==='function')outline.showToast(message);
   else report('Mind Map',message);
 }
-// iPad desktop sites also identify as Mac. A second tap gives Safari a fresh
-// gesture after the text engine, fonts and optional images have loaded.
-const appleMobilePdf=/iPad|iPhone|iPod/i.test(navigator.userAgent)||
-  navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;
-const savePdf=$('save-pdf'),openPdf=$('open-pdf'),pdfReady=$('pdf-ready');
-let preparedPdf=null;
-function clearPreparedPdf(){
-  if(!preparedPdf)return;
-  const {url}=preparedPdf;
-  preparedPdf=null;pdfReady.hidden=true;
-  savePdf.removeAttribute('href');savePdf.removeAttribute('download');openPdf.removeAttribute('href');
-  URL.revokeObjectURL(url);
-}
-function showPreparedPdf(file,autoDownload=false){
-  const url=URL.createObjectURL(file);
-  preparedPdf={file,url,tryShare:!autoDownload};
-  savePdf.href=url;savePdf.download=file.name;openPdf.href=url;
-  pdfReady.hidden=autoDownload;
-  if(autoDownload)savePdf.click();
-}
-savePdf.addEventListener('click',async event=>{
-  // The anchor is also a native download on origins without file sharing.
-  if(!preparedPdf?.tryShare||typeof navigator.share!=='function'||typeof navigator.canShare!=='function')return;
-  const current=preparedPdf,data={files:[current.file]};
-  try{if(!navigator.canShare(data))return;}catch{ return; }
-  event.preventDefault();
-  try{
-    const result=navigator.share(data);
-    if(!result||typeof result.then!=='function')throw new Error('File sharing is unavailable.');
-    await result;
-  }catch(error){
-    if(preparedPdf!==current||error?.name==='AbortError')return;
-    current.tryShare=false;
-    showAppNotice('Could not open sharing. Tap Save PDF again, or open the PDF and use Share to save it.');
-  }
-});
 $('download-pdf').addEventListener('click',async event=>{
-  const button=event.currentTarget,instance=map,scopeRevision=mapFocus.scopeRevision;
+  const button=event.currentTarget,instance=map;
   if(button.disabled||!supports('pdf-export','exportPDF'))return;
   button.disabled=true;
   try{
-    clearPreparedPdf();
     // The Outliner snapshot is current before its debounced change notification.
     dirty=true;
     const sync=flushSync();
     const ready=sync&&typeof sync.then==='function'?await sync:sync;
     if(!ready||map!==instance)return;
-    if(supports('pdf-prepare-v1','exportPDF')){
-      const file=await instance.exportPDF({onWarning:showAppNotice,prepareOnly:true});
-      if(file&&map===instance&&scopeRevision===mapFocus.scopeRevision)showPreparedPdf(file,!appleMobilePdf);
-    }else if(supports('pdf-photo-export-v1','exportPDF'))await instance.exportPDF({onWarning:showAppNotice});
+    if(supports('pdf-photo-export-v1','exportPDF'))await instance.exportPDF({onWarning:showAppNotice});
     else await instance.exportPDF();
     if(map===instance)refreshSettings();
   }catch(error){
@@ -1566,7 +1527,7 @@ async function start() {
   try {
     mapModule=await loadModule('mindmap','MindMap');map=mapModule.mount($('map-host'),{...(mapModule.capabilities.includes('photo-attachments-v1')&&typeof outline.acquirePhoto==='function'?{acquirePhoto:outline.acquirePhoto}:{}),...(mapModule.capabilities.includes('canvas-interaction-v1')?{onCanvasInteraction:canvasInteraction}:{}),onError:error=>{dirty=true;if(seedHistory.enabled)seedHistory.markDirty();report('Mind Map',error);}});
     let unsubscribeZoom;
-    if(map&&typeof map.destroy==='function'){const instance=map,destroy=map.destroy;map.destroy=()=>{unsubscribeZoom?.();cancelNodeZoom();cancelDismissal();mapFocus.cancelFit();projectionGeneration++;if(map===instance){clearPreparedPdf();map=null;}destroy();};}
+    if(map&&typeof map.destroy==='function'){const instance=map,destroy=map.destroy;map.destroy=()=>{unsubscribeZoom?.();cancelNodeZoom();cancelDismissal();mapFocus.cancelFit();projectionGeneration++;if(map===instance)map=null;destroy();};}
     if(!map || !supports('text-input','setText'))throw new Error('Mind Map text-input capability/method is missing');
     if(outline&&window.Outliner?.capabilities.includes('zoom-to-node-v1')&&supports('zoom-to-node-v1','zoomToNode')&&
         supports('zoom-to-node-v1','cancelNodeZoom')&&supports('outline-reveal-v1','setText')&&supports('viewport-insets','setViewportInsets')){

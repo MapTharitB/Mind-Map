@@ -1,4 +1,4 @@
-/* MindMap 1.21.8 | apiVersion 1 | Classic mountable module.
+/* MindMap 1.21.9 | apiVersion 1 | Classic mountable module.
  * Frozen source: Original/mindmap.original.html; Phase 2 extraction recipe in dev/.
  * Host supplies usable dimensions and the Outliner CSS color-token contract.
  */
@@ -1282,7 +1282,7 @@ function makeHbFont(hb,tf){
   return font;
 }
 
-async function exportPDF({onWarning,prepareOnly=false}={}){
+async function exportPDF({onWarning}={}){
   if(destroyed||pdfBusy)return;
   const hosted=typeof onWarning==='function';
   pdfBusy=true;container.setAttribute('aria-busy','true');
@@ -1303,13 +1303,12 @@ async function exportPDF({onWarning,prepareOnly=false}={}){
     const hbFontB=makeHbFont(hb,tfB);
     const file=await _buildPDF(snapshot,hb,hbFontR,hbFontB,tfR,tfB);
     if(!file||destroyed)return;
-    if(!prepareOnly)downloadPDF(file);
+    downloadPDF(file);
     if(!destroyed&&(!tfR||!tfB)){
       const message='PDF font download failed. Thai output may be incomplete.';
       if(hosted){try{onWarning(message);}catch(error){console.error(error);}}
       else reportError(new Error(message));
     }
-    if(prepareOnly&&!destroyed)return file;
   }catch(err){
     if(destroyed)return;
     if(!hosted)reportError(new Error('PDF export failed: '+(err.message||err)));
@@ -2506,5 +2505,5 @@ if(opts.settings)setSettings(opts.settings);
 if(!ownsFont)loadFonts();
 return{setText,fit,getSettings,setSettings,exportPDF,resetView,destroy,setViewportInsets,getSettingBounds,setChromeOcclusion,setColorSeed,setSearchQuery,zoomToNode,cancelNodeZoom};
 }
-window.MindMap={version:'1.21.8',apiVersion:1,capabilities:['text-input','photo-attachments-v1','node-title-lines','viewport-fit','settings-v1','pdf-export','pdf-photo-export-v1','pdf-prepare-v1','reset-view','placeholderNodes','viewport-insets','settings-bounds','chrome-occlusion','live-viewport-fit','color-seed-only','node-descriptions','branch-layout-v1','branch-layout-v2','root-layout-v1','root-order-v1','branch-scale-v1','branch-length-limit-v1','canvas-interaction-v1','search-highlight-v1','node-presentation-v1','node-presentation-v2','node-presentation-v3','confirmed-single-tap-v1','outline-reveal-v1','zoom-to-node-v1'],mount};
+window.MindMap={version:'1.21.9',apiVersion:1,capabilities:['text-input','photo-attachments-v1','node-title-lines','viewport-fit','settings-v1','pdf-export','pdf-photo-export-v1','reset-view','placeholderNodes','viewport-insets','settings-bounds','chrome-occlusion','live-viewport-fit','color-seed-only','node-descriptions','branch-layout-v1','branch-layout-v2','root-layout-v1','root-order-v1','branch-scale-v1','branch-length-limit-v1','canvas-interaction-v1','search-highlight-v1','node-presentation-v1','node-presentation-v2','node-presentation-v3','confirmed-single-tap-v1','outline-reveal-v1','zoom-to-node-v1'],mount};
 })();
