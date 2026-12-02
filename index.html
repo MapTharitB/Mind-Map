@@ -244,7 +244,7 @@ if(ipadSafariShell)document.documentElement.classList.add('ipad-safari-shell');
    A tag or full commit is a pin; @main/@latest is floating. No fallback version. */
 const MODULES = {
   outliner: { src: './outliner.js', v: '1.26.3' },
-  mindmap: { src: './mindmap.js', v: '1.21.9' }
+  mindmap: { src: './mindmap.js', v: '1.21.10' }
 };
 // BEGIN SYNC FILTER
 function projectOutline(snapshot, syncCollapse, syncFocus, presentationSupported = true, sharedFocusCollapse = false) {
@@ -553,7 +553,7 @@ function createMapFocusController(){
     confirmAction=action;confirmation.showModal();focusQuietly(confirmation.querySelector('[data-cancel]'));
   }
   function confirmClear({id,label}){
-    showConfirmation('Clear All','Are you sure you want to clear all topics in “'+label+'”? Other subjects will remain unchanged. This action can be undone.','Clear All',()=>outline.clearSubject(id));
+    showConfirmation('Clear Subject Contents','Are you sure you want to clear all topics in “'+label+'” (including hidden topics)? Other subjects will remain unchanged. This action can be undone.','Clear All',()=>outline.clearSubject(id));
   }
   // Dialogs share cancellation and composition protection; each form owns its commit.
   for(const modal of [manager,creator,confirmation]){

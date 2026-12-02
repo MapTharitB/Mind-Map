@@ -1,4 +1,4 @@
-/* MindMap 1.21.9 | apiVersion 1 | Classic mountable module.
+/* MindMap 1.21.10 | apiVersion 1 | Classic mountable module.
  * Frozen source: Original/mindmap.original.html; Phase 2 extraction recipe in dev/.
  * Host supplies usable dimensions and the Outliner CSS color-token contract.
  */
@@ -1654,7 +1654,8 @@ async function _buildPDF(snapshot,hb,hbFontR,hbFontB,tfR,tfB){
   let xref=`xref\n0 ${totalObjs+1}\n0000000000 65535 f \n`;
   for(const off of offs)xref+=`${String(off).padStart(10,'0')} 00000 n \n`;
   const trailer=`trailer\n<< /Size ${totalObjs+1} /Root ${catId} 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
-  return new File([hdr,...parts,xref,trailer],snapshot.filename,{type:'application/pdf'});
+  // Safari previews application/pdf inline over the page; octet-stream forces a file download.
+  return new File([hdr,...parts,xref,trailer],snapshot.filename,{type:'application/octet-stream'});
 }
 
 function downloadPDF(file){
@@ -2505,5 +2506,5 @@ if(opts.settings)setSettings(opts.settings);
 if(!ownsFont)loadFonts();
 return{setText,fit,getSettings,setSettings,exportPDF,resetView,destroy,setViewportInsets,getSettingBounds,setChromeOcclusion,setColorSeed,setSearchQuery,zoomToNode,cancelNodeZoom};
 }
-window.MindMap={version:'1.21.9',apiVersion:1,capabilities:['text-input','photo-attachments-v1','node-title-lines','viewport-fit','settings-v1','pdf-export','pdf-photo-export-v1','reset-view','placeholderNodes','viewport-insets','settings-bounds','chrome-occlusion','live-viewport-fit','color-seed-only','node-descriptions','branch-layout-v1','branch-layout-v2','root-layout-v1','root-order-v1','branch-scale-v1','branch-length-limit-v1','canvas-interaction-v1','search-highlight-v1','node-presentation-v1','node-presentation-v2','node-presentation-v3','confirmed-single-tap-v1','outline-reveal-v1','zoom-to-node-v1'],mount};
+window.MindMap={version:'1.21.10',apiVersion:1,capabilities:['text-input','photo-attachments-v1','node-title-lines','viewport-fit','settings-v1','pdf-export','pdf-photo-export-v1','reset-view','placeholderNodes','viewport-insets','settings-bounds','chrome-occlusion','live-viewport-fit','color-seed-only','node-descriptions','branch-layout-v1','branch-layout-v2','root-layout-v1','root-order-v1','branch-scale-v1','branch-length-limit-v1','canvas-interaction-v1','search-highlight-v1','node-presentation-v1','node-presentation-v2','node-presentation-v3','confirmed-single-tap-v1','outline-reveal-v1','zoom-to-node-v1'],mount};
 })();
