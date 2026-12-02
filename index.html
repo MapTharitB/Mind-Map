@@ -49,7 +49,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans
 /* Shared header state colors: touch hover must not override OFF; keyboard focus keeps its visible ring. */
 .shell-button:is([aria-pressed=false],[data-active=false]){background:transparent;color:color-mix(in srgb,var(--ink) 35%,var(--btn))}
 .shell-button:is([aria-pressed=true],[data-active=true]){background:var(--control-selected-bg);border-color:transparent;color:var(--control-selected-ink)}
-@media(hover:hover){.shell-button:is([aria-pressed=false],[data-active=false]):enabled:hover{background:var(--halo);border-color:var(--line);color:var(--ink)}.shell-button:is([aria-pressed=true],[data-active=true]):enabled:hover{background:var(--control-selected-hover-bg);border-color:transparent;color:var(--control-selected-ink)}}
+@media(hover:hover){.shell-button:is(.secondary-button,[aria-pressed=false],[data-active=false]):enabled:hover{background:var(--halo);border-color:var(--line);color:var(--ink)}.shell-button:is([aria-pressed=true],[data-active=true]):enabled:hover{background:var(--control-selected-hover-bg);border-color:transparent;color:var(--control-selected-ink)}}
 .sync-group button:focus-visible{outline:2px solid var(--accent);outline-offset:-4px}
 .brand-icon .sync-group{flex:1}.brand-icon .sync-group button{flex:1;width:0!important}
 
@@ -112,6 +112,10 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans
 /* Subject controls belong to the supplied Outliner header. */
 #subject-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;flex:none;min-width:0}
 #subject-controls button{width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis}
+#subject-button{display:flex;align-items:center;gap:4px}
+#subject-button .subject-prefix,#subject-button .subject-chevron{color:var(--mute);flex:none}
+#subject-button .subject-value{min-width:0;overflow:hidden;text-overflow:ellipsis}
+#subject-button .subject-chevron{margin-left:auto}
 .r12-supplied:not(.subjects-stacked) .sync-group{margin-left:auto}
 .moa-outliner.integrated-header .r12-header.subjects-stacked{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
 .moa-outliner.integrated-header .subjects-stacked .header-slot,.r12-supplied.subjects-stacked{display:contents}
@@ -144,8 +148,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans
 .subject-manager-header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .workspace-dialog .subject-manager-header h2{margin:0}
 #subject-add{flex:none}
-.workspace-dialog .secondary-button{background:transparent}
-.workspace-dialog .secondary-button:active{background:var(--btn)}
+:is(.workspace-dialog .secondary-button,.shell-button.secondary-button){background:transparent;border-color:var(--line)}
+:is(.workspace-dialog .secondary-button,.shell-button.secondary-button):enabled:active{background:var(--btn)}
 .subject-management-row button{box-sizing:border-box;width:60px;flex:none}
 .r12-header.subjects-stacked .brand-icon .sync-group{justify-self:stretch;margin-left:38px;display:flex;width:auto;min-width:0}
 .r12-header.subjects-stacked .brand-icon .sync-group button{flex:1;width:0!important}
@@ -302,7 +306,7 @@ const headerContent=document.createElement('div');headerContent.className='r12-s
 headerContent.innerHTML='<div class="brand"><span class="brand-mark">M</span><span class="brand-copy"><span class="brand-title">Mind Map</span><span class="brand-credit">Made by Tharit Banchanurat</span></span></div><div class="sync-group"><button id="sync-collapse" class="shell-button" aria-label="Sync Collapse" aria-pressed="false">Sync Collapse</button><button id="sync-focus" class="shell-button" aria-label="Sync Focus" aria-pressed="true">Sync Focus</button></div>';
 // Keep buttons available for legacy module wiring, then parent in the optional slot.
 const subjectControls=document.createElement('div');subjectControls.id='subject-controls';
-subjectControls.innerHTML='<button id="subject-button" class="shell-button" aria-haspopup="dialog" aria-controls="subject-manager" disabled>Subject</button><button id="lecture-picker" class="shell-button" aria-haspopup="dialog" aria-controls="lecture-dialog" data-active="false" disabled>Focus Topics</button>';
+subjectControls.innerHTML='<button id="subject-button" class="shell-button secondary-button" aria-haspopup="dialog" aria-controls="subject-manager" disabled><span class="subject-prefix" hidden>Subject:</span><span class="subject-value">Subject</span><svg class="subject-chevron" width="10" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true"><path d="M1.25 1.25L5 4.75L8.75 1.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button id="lecture-picker" class="shell-button" aria-haspopup="dialog" aria-controls="lecture-dialog" data-active="false" disabled>Focus Topics</button>';
 headerContent.querySelector('.brand').after(subjectControls);
 headerContent.hidden=true;workspace.append(headerContent);
 const brandMeasure=document.createElement('div');brandMeasure.className='brand-measure';
@@ -500,7 +504,7 @@ function createMapFocusController(){
   const validTopics=value=>Array.isArray(value)&&value.every(view=>view&&Number.isSafeInteger(view.subjectId)&&typeof view.active==='boolean'&&Array.isArray(view.ids)&&view.ids.every(Number.isSafeInteger));
   const initialTopicViews=read('moa:workspace:topics',null,value=>value===null||validTopics(value));
   let descriptor=null,generation=0,fitIntent=null,scopeKey=null,pickerSubject=null;
-  const subjectButton=$('subject-button'),picker=$('lecture-picker'),dialog=$('lecture-dialog'),list=$('lecture-list');
+  const subjectButton=$('subject-button'),subjectPrefix=subjectButton.querySelector('.subject-prefix'),subjectValue=subjectButton.querySelector('.subject-value'),picker=$('lecture-picker'),dialog=$('lecture-dialog'),list=$('lecture-list');
   const removers=[];
   function listen(target,type,handler){target.addEventListener(type,handler);removers.push(()=>target.removeEventListener(type,handler));}
   function persist(){write('moa:workspace:view',{syncFocus:state.syncFocus,excluded:saved.excluded});}
@@ -510,8 +514,8 @@ function createMapFocusController(){
     if(!outline)return;
     descriptor=outline.getWorkspace();
     const subject=descriptor.subjects.find(node=>node.id===descriptor.subjectId);
-    subjectButton.textContent=subject?'Subject: '+subject.label:'Subject';
-    subjectButton.title=subjectButton.textContent;subjectButton.disabled=!descriptor.ready;
+    subjectPrefix.hidden=!subject;subjectValue.textContent=subject?subject.label:'Subject';
+    subjectButton.title=subject?'Subject: '+subject.label:'Subject';subjectButton.disabled=!descriptor.ready;
     if(manager.open)reconcileSubjects();
     picker.disabled=!descriptor.ready||!subject;
     picker.dataset.active=String(descriptor.focusTopics===true);
@@ -549,7 +553,7 @@ function createMapFocusController(){
     confirmAction=action;confirmation.showModal();focusQuietly(confirmation.querySelector('[data-cancel]'));
   }
   function confirmClear({id,label}){
-    showConfirmation('Clear All','Clear all contents of “'+label+'”, including hidden topics? Other subjects are kept. You can Undo this.','Clear All',()=>outline.clearSubject(id));
+    showConfirmation('Clear All','Are you sure you want to clear all topics in “'+label+'”? Other subjects will remain unchanged. This action can be undone.','Clear All',()=>outline.clearSubject(id));
   }
   // Dialogs share cancellation and composition protection; each form owns its commit.
   for(const modal of [manager,creator,confirmation]){
@@ -671,7 +675,7 @@ function createMapFocusController(){
     if(!commitSubjectNames())return;
     const id=Number(row.dataset.subjectId),subject=outline.getWorkspace().subjects.find(subject=>subject.id===id);
     if(!subject){reconcileSubjects();return;}
-    showConfirmation('Delete Subject','Delete “'+subject.label+'” and all its contents? You can Undo this.','Delete',()=>{
+    showConfirmation('Delete Subject','Are you sure you want to delete “'+subject.label+'” and all its topics? This action can be undone.','Delete',()=>{
       if(outline.deleteSubject(id)){
         // Last-subject replacement is not an unsaved draft; refresh only when no rows remain.
         reconcileSubjects();focusQuietly($('subject-add'));
