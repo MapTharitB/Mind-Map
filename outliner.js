@@ -1,4 +1,4 @@
-/* Outliner version 1.24.7 | apiVersion 1. Classic, single-instance mountable module. */
+/* Outliner version 1.26.3 | apiVersion 1. Classic, single-instance mountable module. */
 (function () {
 // One DOM-only numeric lifecycle, shared by the editor and optional shell adapters.
 function createNumericStepper(config){
@@ -736,6 +736,7 @@ const presentationCSS=String.raw`
 `;
 const depthCSS = String.raw`
 .moa-outliner #ol-topMenu{min-width:max-content;width:max-content}
+.moa-outliner #ol-topMenu [data-a="importFile"]{min-width:100%;width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .moa-outliner .depth-controls{margin:4px 10px;padding-bottom:4px;font-size:14px}
 .moa-outliner .depth-row{display:flex;align-items:center;gap:16px;min-height:40px}
 .moa-outliner .depth-row>label{flex:none;white-space:nowrap}
@@ -892,7 +893,7 @@ ${menuSeparator}</div>
 <button data-a="expandAll">Expand All</button><button data-a="collapseAll">Collapse All</button><div class="depth-controls" title="Current focused branch; direct children are level 1."><div class="depth-row"><label for="ol-depth">Expand to Level</label><div class="depth-stepper"><button id="ol-depth-down" aria-label="Decrease Expansion Level">‹</button><input id="ol-depth" type="number" inputmode="numeric" min="1" step="1" value="1"><button id="ol-depth-up" aria-label="Increase Expansion Level">›</button></div></div></div>${menuSeparator}
 ${textMenuActions([['visible', ' Visible'], ['focus', ' Focus'], ['all', ' All']])}${menuSeparator}<button data-a="clearAll">Clear All</button></div>
 <div class="menu" id="ol-menu"><button data-a="importFile" hidden>Import File</button><div class="sep" data-group="import" role="separator" hidden></div>
-<button type="button" data-a="zoomToNode" hidden>Zoom to Node</button><button data-a="pinFocus">Pin Focus</button><div class="sep" data-group="pin" role="separator"></div><div class="size-header"><label class="size-label" for="ol-map-size">Map Size</label></div><div class="size-controls"><div class="size-stepper"><button id="ol-size-down" aria-label="Decrease Map Size">‹</button><input id="ol-map-size" aria-label="Map Size" type="number" inputmode="decimal" min="0.1" max="1000" step="0.01" value="1.00"><button id="ol-size-up" aria-label="Increase Map Size">›</button></div><button id="ol-size-reset">Reset</button></div><label class="size-scope"><input id="ol-size-subtree" type="checkbox">Include Subtree</label><button type="button" class="child-row-toggle" aria-pressed="false" hidden>Arrange Children in 1 Row</button>${menuSeparator}<button data-a="removeSpacer" hidden>Unmark as Spacer</button><button data-a="description" hidden>Insert Description</button><button type="button" data-a="addPhoto" hidden>Add Photo</button><button data-a="spacer" aria-keyshortcuts="Alt+Enter">Mark as Spacer</button>${menuSeparator}<button data-a="expand">Expand All</button><button data-a="collapse">Collapse All</button><div class="sep" data-group="branches" role="separator"></div>
+<button type="button" data-a="zoomToNode" hidden>Zoom to Node</button><div class="size-header"><label class="size-label" for="ol-map-size">Map Size</label></div><div class="size-controls"><div class="size-stepper"><button id="ol-size-down" aria-label="Decrease Map Size">‹</button><input id="ol-map-size" aria-label="Map Size" type="number" inputmode="decimal" min="0.1" max="1000" step="0.01" value="1.00"><button id="ol-size-up" aria-label="Increase Map Size">›</button></div><button id="ol-size-reset">Reset</button></div><label class="size-scope"><input id="ol-size-subtree" type="checkbox">Include Subtree</label><button type="button" class="child-row-toggle" aria-pressed="false" hidden>Arrange Children in 1 Row</button>${menuSeparator}<button data-a="removeSpacer" hidden>Unmark as Spacer</button><button data-a="description" hidden>Insert Description</button><button type="button" data-a="addPhoto" hidden>Add Photo</button><button data-a="spacer" aria-keyshortcuts="Alt+Enter">Mark as Spacer</button>${menuSeparator}<button data-a="expand">Expand All</button><button data-a="collapse">Collapse All</button><div class="sep" data-group="branches" role="separator"></div>
 ${textMenuActions([['visible', ' Visible'], ['node', '']])}${menuSeparator}<button data-a="delete">Delete</button></div>
 <input id="ol-import-file" type="file" accept=".txt,.zip,text/plain,application/zip" hidden>
 <input id="ol-photo-file" type="file" accept="image/*" multiple hidden>
@@ -991,6 +992,21 @@ function setNodeText(node, parts) {
   if(count>1)node.titleLineCount=count;else delete node.titleLineCount;
   return node;
 }
+// Pure, repeat-safe workspace conversion. Existing nodes and IDs are retained.
+function migrateSubjectOutline(value) {
+  if (value.workspaceVersion === 1) return value;
+  if (value.workspaceVersion !== undefined) throw new Error('Unsupported workspace version');
+  let highest = value.root.id;
+  const stack = [value.root];
+  while (stack.length) {
+    const node = stack.pop(); highest = Math.max(highest, node.id);
+    for (const child of node.children) stack.push(child);
+  }
+  if (!Number.isSafeInteger(highest + 1)) throw new Error('No subject identifier available');
+  const subject = {id:highest + 1, text:'Subject 1', open:true, children:value.root.children};
+  return {...value, workspaceVersion:1, root:{...value.root, children:[subject]}, zoom:subject.id};
+}
+
 function mount(container, opts = {}) {
 if (!(container instanceof Element)) throw new TypeError('Outliner.mount requires an Element');
 // Owner-approved iPad Safari exception. Identity is best-effort, never a viewport/pointer gate.
@@ -1083,7 +1099,7 @@ function destroy() {
   clearFocusMotion();
   cancelPhotoSort(); cleanupViewer(); removePhotoPreviews(container); photoObserver.disconnect(); photoService.close();
   depthController?.dispose();endAdjustment();numericBindings.forEach(b=>b.dispose());numericSelection.dispose();cancelTouch('destroy'); destroyed = true; lastOwnedInteraction = historyShortcutOwned = false;
-  historyHost = null; hist.length = 0; typingSnapshot = null; historyBusy = historyPreparing = historyComposing = false;
+  historyHost = null; hist.length = 0; previousHistoryParts = []; typingSnapshot = null; historyBusy = historyPreparing = historyComposing = false;
   timers.forEach(id => window.clearTimeout(id)); timers.clear();
   textDownloadUrls.forEach(url => URL.revokeObjectURL(url)); textDownloadUrls.clear();
   frames.forEach(id => window.cancelAnimationFrame(id)); frames.clear();
@@ -1107,12 +1123,13 @@ function destroy() {
 }
 
 // Integration API only. Original persistence/history and editing decisions remain below.
-const subscribers = new Map(['change', 'toggle', 'zoom', 'paneAction', 'pinFocus', 'zoomToNode', 'search', 'expansionLevel', 'focusExpansion'].map(event => [event, new Set()]));
+const subscribers = new Map(['change', 'toggle', 'zoom', 'paneAction', 'zoomToNode', 'search', 'expansionLevel', 'focusExpansion', 'clearSubject', 'topicFocus'].map(event => [event, new Set()]));
 let publicationReady = false, publicationQueued = false, changeTimer = null, revision = 0;
 let immediateSnapshot, observedTree, publishedTree;
 const transientToggles = new Map();
 function getSnapshot(options = {}) {
-  const tree = [], stack = [{ nodes: root.children, into: tree }];
+  const subject = options.subjectOnly ? currentSubject() : null;
+  const tree = [], stack = [{ nodes: options.subjectOnly ? (subject ? [subject] : []) : root.children, into: tree }];
   while (stack.length) {
     const { nodes, into } = stack.pop();
     for (const n of nodes) {
@@ -1122,8 +1139,9 @@ function getSnapshot(options = {}) {
       into.push(copy); stack.push({ nodes: n.children, into: copy.children });
     }
   }
-  const snapshot = { zoomId: zoom === root ? null : zoom.id, tree };
+  const snapshot = { zoomId: zoom === root ? null : zoom.id, tree, topicViews: snapshotTopicViews() };
   if (options.focusExpansion === true) snapshot.focusViews = snapshotFocusViews();
+  if (options.subjectOnly) snapshot.subjectId = subject?.id ?? null;
   return snapshot;
 }
 function on(event, fn) {
@@ -1213,6 +1231,7 @@ function schedulePublication() {
     const transientChanges = [];
     transientToggles.forEach((v, id) => { if (v.before !== v.open) transientChanges.push({ id, open: v.open }); });
     transientToggles.clear();
+    const topicChanged = JSON.stringify(current.topicViews) !== JSON.stringify(immediateSnapshot.topicViews);
     const zoomChanged = current.zoomId !== immediateSnapshot.zoomId;
     const focusChanged = JSON.stringify(current.focusViews) !== JSON.stringify(immediateSnapshot.focusViews);
     immediateSnapshot = current;
@@ -1225,6 +1244,7 @@ function schedulePublication() {
     }
     if (changes.length) emit('toggle', { changes, transient: false });
     if (transientChanges.length) emit('toggle', { changes: transientChanges, transient: true });
+    if (topicChanged) emit('topicFocus');
     if (zoomChanged) emit('zoom', { zoomId: current.zoomId });
     else if (focusChanged) emit('focusExpansion');
   });
@@ -1309,6 +1329,84 @@ function reconcileFocusVisits(nodes) {
   if (!focusVisits.length && zoom !== root) enterFocus(zoom);
 }
 let saveBlocked = false, blockedTree = null, loadedPresentationSnapshot = null;
+let workspaceVersion = 0, migrationFailed = false, lastSavedValue = null;
+// Focus Topics is view metadata: real parents and the complete tree never change.
+let topicViews = new Map(), topicOwners = null;
+const snapshotTopicViews = () => [...topicViews].map(([subjectId, view]) => ({subjectId, active:view.active, ids:[...view.ids]}));
+function restoreTopicViews(views = []) {
+  topicViews = new Map();
+  for (const view of views) {
+    const ids = new Set(view.ids);
+    if (view.active || ids.size) topicViews.set(view.subjectId, {active:view.active, ids});
+  }
+  topicOwners = null;
+}
+function topicView(subject = currentSubject()) { return subject && topicViews.get(subject.id); }
+function hasFocusTopics(subject = currentSubject()) { return !!(subject && topicView(subject)?.active); }
+function topicChildren(node) {
+  const view = topicViews.get(node.id);
+  return view?.active && root.children.includes(node) ? node.children.filter(child => view.ids.has(child.id)) : node.children;
+}
+function topicBranch(node, subject = currentSubject()) {
+  while (node && par.get(node) && par.get(node) !== subject) node = par.get(node);
+  return node;
+}
+function crossesTopicGap(previous, node) {
+  if (!topicView()?.active) return false;
+  const subject = currentSubject(), left = topicBranch(previous, subject), right = topicBranch(node, subject);
+  const index = subject.children.indexOf(right);
+  return left ? left !== right && subject.children.indexOf(left) + 1 !== index : index > 0;
+}
+function inTopicView(node) {
+  let branch = node, parent = par.get(branch);
+  while (parent && parent !== root) {
+    const view = topicViews.get(parent.id);
+    if (root.children.includes(parent)) return !view?.active || view.ids.has(branch.id);
+    branch = parent; parent = par.get(branch);
+  }
+  return true;
+}
+function guardTopicBoundary(blocked) {
+  if (blocked) toast('Show the full subject to change topics across hidden branches.');
+  return blocked;
+}
+function reconcileTopicViews() {
+  const next = new Map();
+  for (const subject of root.children) {
+    const ids = new Set(realChildren(subject).map(node => node.id)), view = topicViews.get(subject.id);
+    for (const id of ids) {
+      next.set(id, subject.id);
+      if (view?.active && topicOwners && topicOwners.get(id) !== subject.id) view.ids.add(id);
+    }
+    if (!view) continue;
+    for (const id of view.ids) if (!ids.has(id)) view.ids.delete(id);
+    const hasTopic = realChildren(subject).some(node => node.kind !== 'spacer' && view.ids.has(node.id));
+    if (view.active && !hasTopic) {
+      view.active = false;
+      toast('No selected topics remain. Showing the full subject.');
+    }
+    if (!view.active && !hasTopic) topicViews.delete(subject.id);
+  }
+  for (const id of topicViews.keys()) if (!root.children.some(node => node.id === id)) topicViews.delete(id);
+  topicOwners = next;
+}
+function setTopicFocus(subjectId, ids, {active = true} = {}) {
+  if (destroyed || !opts.subjectWorkspace || workspaceVersion !== 1 || typeof active !== 'boolean') return false;
+  const subject = root.children.find(node => node.id === subjectId && node.kind !== 'spacer');
+  if (!subject || !Array.isArray(ids) || ids.some(id => !realChildren(subject).some(node => node.id === id)) || active && !ids.length || !prepareWorkspaceChange()) return false;
+  blurOutlineText(); endSearch(false);
+  topicViews.set(subjectId, {active, ids:new Set(ids)});
+  enterFocus(subject); zoom = subject; sel.clear(); anchor = cursor = null;
+  render(); return true;
+}
+function initializeTopicViews() {
+  const views = !opts.subjectWorkspace ? [] : opts.topicViews ?? root.children.flatMap(subject => {
+    const excluded = opts.legacyTopicExclusions?.find(entry => entry[0] === subject.id)?.[1];
+    if (!excluded?.length) return [];
+    return [{subjectId:subject.id, active:false, ids:realChildren(subject).filter(node => !excluded.includes(node.id)).map(node => node.id)}];
+  });
+  restoreTopicViews(views); reconcileTopicViews();
+}
 
 function updateUidFromTree(n) { uid = Math.max(uid, n.id); n.children.forEach(updateUidFromTree); return n; }
 function load() {
@@ -1326,6 +1424,9 @@ function load() {
         if(n.titleLineCount===1)delete n.titleLineCount;
         if(n.mapSize!==undefined)n.mapSize=mapSizeUnits(n.mapSize)/MAP_SIZE_UNITS;if(n.mapSize===1)delete n.mapSize;ids.add(n.id); for (const child of n.children) stack.push(child);
       }
+      if (d.workspaceVersion !== undefined && d.workspaceVersion !== 1) throw new Error('Unsupported workspace version');
+      workspaceVersion = d.workspaceVersion ?? 0;
+      lastSavedValue = s;
       root = updateUidFromTree(d.root);
       separatePhotoText(root);
       zoom = find(root, d.zoom) || root;
@@ -1367,16 +1468,44 @@ function openPlaceholderOwner(node) {
   if (clearSpacerKind(owner) && headBinding?.getNode() === owner) refreshNodeEditor(headBinding);
 }
 const snap = (includeFocus = true) => JSON.stringify({ root, zoom: zoom.id,
+  ...(workspaceVersion ? {workspaceVersion} : {}),
+  ...(includeFocus ? {topicViews:snapshotTopicViews()} : {}),
   ...(includeFocus && focusVisits.length ? {focusViews:snapshotFocusViews()} : {}) }, (k, v) => k === 'children' && phNode && v.length === 1 && v[0] === phNode && !phNode.text ? [] : v);
 // History snapshots include visit state. Optional row IDs belong to the history entry only.
-const outlineValue = entry => typeof entry === 'string' ? entry : entry?.outline;
+// Lossless internal history storage. Share unchanged JSON fragments, never mutable nodes.
+// Delimiter choice affects compression only: concatenation always restores exact bytes.
+let previousHistoryParts = [];
+const isOutlineSnapshot = value => typeof value === 'string' || Array.isArray(value?.parts);
+function outlineValue(entry) {
+  const value = isOutlineSnapshot(entry) ? entry : entry?.outline;
+  return typeof value === 'string' ? value : value?.parts.join('');
+}
+function compactHistoryEntry(entry) {
+  if (!entry) return entry;
+  if (typeof entry !== 'string') {
+    if (typeof entry.outline === 'string') return {...entry, outline:compactHistoryEntry(entry.outline)};
+    return entry;
+  }
+  const shared = new Map(previousHistoryParts.map(part => [part,part])), parts = [];
+  let start = 0;
+  while (start < entry.length) {
+    const delimiter = entry.indexOf('},',start), end = delimiter < 0 ? entry.length : delimiter + 2;
+    const text = entry.slice(start,end);
+    // Joining characters copies a new fragment without retaining the full source string.
+    parts.push(shared.get(text) ?? text.split('').join(''));
+    start = end;
+  }
+  previousHistoryParts = parts;
+  return {parts};
+}
 function outlineHistoryIndex(i = hi) { while (i >= 0 && !outlineValue(hist[i])) i--; return i; }
 function historyRootEqual(a, b) { return !!b && JSON.stringify(JSON.parse(a).root) === JSON.stringify(JSON.parse(b).root); }
 function appendHistory(entry) {
+  entry = compactHistoryEntry(entry);
   hist.length = hi + 1; hist.push(entry);
   if (hist.length > 300) {
     const baseline = hist[0]; hist.shift();
-    if (historyHost && typeof hist[0] !== 'string') hist[0] = outlineValue(hist[0]) || baseline;
+    if (historyHost && !isOutlineSnapshot(hist[0])) hist[0] = compactHistoryEntry(outlineValue(hist[0])) || baseline;
   }
   hi = hist.length - 1;
 }
@@ -1395,10 +1524,10 @@ function appendAdjustment(entry,kind){
   if(a.edge&&hi===a.index&&hist[hi]===a.edge){
     if(kind==='host')entry={...entry,before:a.edge.before};
     else if(a.edge.focus)entry=typeof entry==='string'?{outline:entry,focus:a.edge.focus}:{...entry,focus:a.edge.focus};
-    hist[hi]=entry;a.edge=entry;return true;
+    entry=compactHistoryEntry(entry);hist[hi]=entry;a.edge=entry;return true;
   }
   if(hi!==a.index){endAdjustment();return false;}
-  appendHistory(entry);a.index=hi;a.edge=entry;return true;
+  appendHistory(entry);a.index=hi;a.edge=hist[hi];return true;
 }
 function record(x = snap(), settleTyping = false, scrollNodeId = null) {
   if(adjustment&&!adjustment.writing)endAdjustment();
@@ -1480,6 +1609,7 @@ function reportSaveFailure() {
   if (!saveFailureShown && !destroyed) { saveFailureShown = true; toast("Couldn't save changes"); }
 }
 function flushSave() {
+  if (migrationFailed) return;
   try {
     const value = snap(false);
     if(loadedPresentationSnapshot!==null){if(value===loadedPresentationSnapshot)return;loadedPresentationSnapshot=null;}
@@ -1487,7 +1617,9 @@ function flushSave() {
       if (JSON.stringify(JSON.parse(value).root) === blockedTree) return;
       saveBlocked = false;
     }
+    if (value === lastSavedValue) return;
     localStorage.setItem(KEY, value);
+    lastSavedValue = value;
   } catch (e) {
     reportSaveFailure();
   }
@@ -1506,6 +1638,7 @@ function restore(i, scrollNodeId) {
   // Search state is keyed by node objects, and undo/redo rebuilds every node: carry it over by id so bullets typed during a search stay visible.
   const keepIds = [...sKeep].map(n => n.id), overIds = [...sOver].map(([n, v]) => [n.id, v]);
   root = updateUidFromTree(d.root); zoom = find(root, d.zoom) || root; sel.clear();
+  restoreTopicViews(d.topicViews);
   focusVisits.length = 0;
   for (const {id, expansion} of d.focusViews ?? []) focusVisits.push({id, expansion:new Map(expansion)});
   sKeep.clear(); keepIds.forEach(id => { const n = find(root, id); if (n) sKeep.add(n); });
@@ -1514,6 +1647,7 @@ function restore(i, scrollNodeId) {
   const focusId = a?.dataset?.id ? +a.dataset.id : null;
   render(focusId, undefined, {anchorId:scrollNodeId, restoringHistory:true});
   reconcilePresentationMenu();
+  if (typeof historyHost?.restored === 'function') historyCallback('restored', getWorkspace());
 }
 function undo() { depthController?.invalidate(); endAdjustment(); if (tm) record(); if (hi > 0) { const entry = hist[hi]; restore(--hi, entry.scrollNodeId); } }
 function redo() { depthController?.invalidate(); endAdjustment(); if (tm) record(); if (hi < hist.length - 1) restore(++hi, hist[hi].scrollNodeId); }
@@ -1554,15 +1688,16 @@ const sShown = new Set(), sAnc = new Set(), sKeep = new Set(), sOver = new Map()
 const searching = () => !!sq;
 function computeSets() {
   sShown.clear(); sAnc.clear(); const ql = sq.toLowerCase();
-  const w = n => { let any = false; for (const c of n.children) { const sub = w(c); if (sub) sAnc.add(c); if (sub || sKeep.has(c) || c.text.toLowerCase().includes(ql)) { sShown.add(c); any = true; } } return any; };
+  const w = n => { let any = false; for (const c of topicChildren(n)) { const sub = w(c); if (sub) sAnc.add(c); if (sub || sKeep.has(c) || c.text.toLowerCase().includes(ql)) { sShown.add(c); any = true; } } return any; };
   w(zoom);
 }
 const isOpen = n => searching() ? (sOver.has(n) ? sOver.get(n) : n === zoom || sAnc.has(n)) : viewOpen(n);
 const setNodeOpen = (n, o) => { const before = isOpen(n), transient = searching(); if(n.children.length&&before!==o)depthController?.invalidate(); if (searching()) sOver.set(n, o); else writeViewOpen(n, o); observeToggle(n, before, isOpen(n), transient); };
 function shownKids(n) {
-  if (!searching()) return n === root || viewOpen(n) || (n === zoom && !realChildren(n).length) ? n.children : [];
+  const children = topicChildren(n);
+  if (!searching()) return isHome(n) || viewOpen(n) || (n === zoom && !realChildren(n).length) ? children : [];
   if (!isOpen(n)) return [];
-  return n !== zoom && sOver.get(n) === true ? n.children : n.children.filter(c => sShown.has(c));
+  return n !== zoom && sOver.get(n) === true ? children : children.filter(c => sShown.has(c));
 }
 function vis() { const o = []; (function w(n) { for (const c of shownKids(n)) { o.push(c); w(c); } })(zoom); return o; }
 function adjacentVisibleNode(n, direction) {
@@ -1585,7 +1720,7 @@ try { plainText = localStorage.getItem(TEXT_STYLE_KEY) === 'plain'; } catch (_) 
 // Line height keeps the default 22/16 ratio; the row height adds the 6px of vertical padding so the dots stay centred on the first line.
 function levelStyle(level) {
   const fs = !plainText && level === 0 ? 28 : 16, lh = Math.round(fs * 22 / 16);
-  const bold = plainText ? level === 0 && zoom !== root : level < REGULAR_LEVEL;
+  const bold = plainText ? level === 0 && !isHome() : level < REGULAR_LEVEL;
   return { '--fs': fs + 'px', '--lh': lh + 'px', '--bh': (lh + 6) + 'px', '--fw': bold ? 600 : 400 };
 }
 function setLevel(e, level) {
@@ -1678,7 +1813,7 @@ function focusEditor(binding, pos, preventScroll = false) {
 }
 function saveFieldCommand(binding) {
   save();
-  if(binding.head&&typeof hist[hi]==='string')hist[hi]={outline:hist[hi],titleBoundary:binding.getNode().id};
+  if(binding.head&&isOutlineSnapshot(hist[hi]))hist[hi]={outline:hist[hi],titleBoundary:binding.getNode().id};
 }
 function insertDescription(binding,start,end) {
   const n=binding.getNode(), parts=splitNodeText(n.text,n.titleLineCount);
@@ -1890,9 +2025,12 @@ function render(focusId, pos, {anchorId, restoringHistory = false, keepPosition 
 }
 
 function drawOutline(scrollNodeId) {
+  ensureSubjectHome();
   const nodes = zoom !== root || focusVisits.length ? new Map() : null;
   par = new Map(); buildPar(root, nodes);
   if (nodes) reconcileFocusVisits(nodes);
+  ensureSubjectHome();
+  reconcileTopicViews();
   // The empty placeholder bullet must exist before the parent map is built; otherwise it has no parent,
   // and Enter, Tab, paste and Backspace all fail on it until some later redraw.
   if (phNode && phOwner !== zoom) {
@@ -1901,12 +2039,12 @@ function drawOutline(scrollNodeId) {
   }
   if (!zoom.children.length && !zoom.photos) { phNode = mk(); phOwner = zoom; zoom.children.push(phNode); par.set(phNode, zoom); }
   // Drop selection / anchor entries that are gone or outside the current view; a stale selection used to swallow Enter, Delete and Tab.
-  for (const n of [...sel]) { let x = n; while (x && x !== zoom) x = par.get(x); if (!x) sel.delete(n); }
+  for (const n of [...sel]) { let x = n; while (x && x !== zoom) x = par.get(x); if (!x || !inTopicView(n)) sel.delete(n); }
   if (anchor && !par.has(anchor)) anchor = null; if (cursor && !par.has(cursor)) cursor = null;
   els.clear(); removePhotoPreviews(treeEl); treeEl.innerHTML = '';
   if (searching()) computeSets();
   const children = shownKids(zoom);
-  if (zoom !== root && !isOpen(zoom) && realChildren(zoom).length) { sel.clear(); anchor = cursor = null; }
+  if (!isHome() && !isOpen(zoom) && realChildren(zoom).length) { sel.clear(); anchor = cursor = null; }
   children.forEach(c => treeEl.appendChild(row(c, false, 0)));
   if (searching() && !sShown.size) { const m = el('div', 'nomatch'); m.textContent = 'No matches'; treeEl.appendChild(m); }
   treeEl.querySelectorAll('textarea[data-id]').forEach(fit);
@@ -1916,7 +2054,7 @@ function drawOutline(scrollNodeId) {
 const titleEl = container.querySelector('#ol-title'), headEl = container.querySelector('#ol-head');
 let headBinding = null, headControls = null;
 function head() {
-  const on = zoom !== root, wasFocused = headEl.classList.contains('show');
+  const on = !isHome(), wasFocused = headEl.classList.contains('show');
   headEl.classList.toggle('show', on);
   const previousId = +titleEl.dataset.id;
   if (wasFocused && previousId !== zoom.id && menuNode?.id === previousId && menu.classList.contains('show')) {
@@ -1936,7 +2074,7 @@ function head() {
     headBinding = bindNodeEditor(host, zoom, true, titleEl);
   } else refreshNodeEditor(headBinding);
 }
-const toFirst = () => { const c = zoom.children[0]; if (c) focusNode(c.id, 0); };
+const toFirst = () => { const c = topicView()?.active ? shownKids(zoom)[0] : zoom.children[0]; if (c) focusNode(c.id, 0); };
 function focusNode(id, pos, preventScroll = false) {
   const n = find(root, +id), r = n && els.get(n), host = r && r.querySelector('.tw');
   if (host && host._nodeEditor) return focusEditor(host._nodeEditor, pos, preventScroll);
@@ -1953,11 +2091,14 @@ function revealFocusedField(field, onlyWhenHidden = false) {
 function blurOutlineText() {
   const a = ownedActiveElement(); if (a && a.tagName === 'TEXTAREA') a.blur();
 }
-function navigate(n) {
+function navigate(n, prepared = false) {
   blurOutlineText();
   if (n === zoom) return;
   depthController?.invalidate();
-  record();
+  if (!prepared) record();
+  if (!inTopicView(n)) {
+    const view = topicView(currentSubject(n)); if (view) view.active = false;
+  }
   enterFocus(n);
   zoom = n;
   // Search-only toggles belong to the view where they were made.
@@ -2095,6 +2236,11 @@ function revealNode(id, photoId, holdUntil) {
   const photoIndex = photoId === undefined ? -1 : node?.photos?.findIndex(photo => photo.id === photoId) ?? -1;
   if (!node || node === root || node.kind === 'spacer' ||
       (photoId !== undefined && photoIndex < 0)) return false;
+  const hiddenTopic = !inTopicView(node);
+  if (hiddenTopic) {
+    record();
+    topicView(currentSubject(node)).active = false;
+  }
   const path = new Set();
   for (let item = node; item; item = par.get(item)) path.add(item);
   let scope = zoom;
@@ -2105,7 +2251,7 @@ function revealNode(id, photoId, holdUntil) {
     enterFocus(scope); zoom = scope; sOver.clear();
     if (searching()) computeSets();
   }
-  let changed = moved;
+  let changed = moved || hiddenTopic;
   const steps = [];
   for (let child = node; child !== scope; child = par.get(child)) steps.push(child);
   const filtered = searching() && steps.some(child => {
@@ -2150,15 +2296,15 @@ function revealNode(id, photoId, holdUntil) {
 // REQUIREMENT (breadcrumb abbreviation), in this order:
 // 1. Everything fits: show the full path.
 // 2. Too long: names shrink with an ellipsis first (ancestors down to ANC px, the current one down to CUR px) so the user still sees enough of each.
-// 3. Still too long: fold the middle into one ellipsis, one crumb at a time, giving Home > ... > parent > this node, finally Home > ... > this node.
+// 3. Still too long: fold the middle into one ellipsis, one crumb at a time, giving Subject/Home > ... > parent > this node, finally Subject/Home > ... > this node.
 // 4. Even that does not fit: the current name shrinks further.
 // Recomputed on window resize and when fonts load. The line must stay a single line.
 function crumbs() {
-  const c = container.querySelector('#ol-crumbs');
-  const label = n => n === root ? 'Home' : n.photos ? photoLabel(n.photos.length, {titleCase:true}) :
-    (splitNodeText(n.text,n.titleLineCount).title.replace(/\n/g,' ') || 'Untitled');
-  const path = []; for (let n = zoom; n; n = par.get(n)) path.unshift(n);
-  // h = how many crumbs right after Home are folded into "…"
+  const c = container.querySelector('#ol-crumbs'), subject = currentSubject(), view = topicView(subject), focused = hasFocusTopics(subject);
+  const label = n => n.focusTopics ? 'Focus Topics' : n === root ? 'Home' : workspaceLabel(n);
+  const path = []; for (let n = zoom; n; n = par.get(n)) { path.unshift(n); if (isHome(n)) break; }
+  if (focused) path.splice(path.indexOf(subject) + 1, 0, {focusTopics:true});
+  // h = how many crumbs right after the root/subject crumb are folded into "…"
   const draw = h => {
     c.innerHTML = '';
     path.forEach((n, i) => {
@@ -2171,8 +2317,12 @@ function crumbs() {
       }
       if (i) c.appendChild(document.createTextNode('›'));
       const a = el('a'); a.textContent = label(n); a.title = a.textContent;
-      if (n === zoom) { a.style.color = 'var(--ink)'; a.style.cursor = 'default'; }
-      a.onclick = () => navigate(n);
+      if ((n === zoom && (!focused || zoom !== subject)) || (n.focusTopics && zoom === subject)) { a.style.color = 'var(--ink)'; a.style.cursor = 'default'; }
+      a.onclick = () => {
+        if (n.focusTopics) { navigate(subject); return; }
+        if (n === subject && focused) { setTopicFocus(subject.id, [...view.ids], {active:false}); return; }
+        navigate(n);
+      };
       c.appendChild(a);
     });
   };
@@ -2240,7 +2390,7 @@ function createNodeControls(getNode, focused = false) {
 function row(n, inSel, d) {
   const wrap = el('div', 'node'); wrap.dataset.id = n.id;
   const r = el('div', 'row'); const selOn = inSel || sel.has(n); if (selOn) r.classList.add('sel'); els.set(n, r);
-  setLevel(r, zoom === root ? d : d + 1);
+  setLevel(r, isHome() ? d : d + 1);
   const {more, arrow} = createNodeControls(() => n);
   const bu = el('a', 'bullet' + (n.children.length && !isOpen(n) ? ' closed' : '')); bu.innerHTML = '<i></i>'; bu.title = 'Zoom in';
   // Owner V1.1 exception: bullet navigation opens the view without starting text entry.
@@ -2282,9 +2432,10 @@ function tab(back, photoCaret) {
       let index = siblings.indexOf(node) - 1;
       while (index >= 0 && moving.has(siblings[index])) index--;
       if (index < 0 || siblings[index].photos) return;
+      if (guardTopicBoundary(!inTopicView(siblings[index]))) return;
     }
   }
-  if (back && it.some(n => par.get(n) === zoom)) return;
+  if (back && it.some(n => par.get(n) === zoom || topicView()?.active && par.get(n) === currentSubject())) return;
   const active = ownedActiveElement(), t = sel.size ? null : active && active.matches(`textarea[data-id="${it[0].id}"]`) ? active : container.querySelector(`#ol-tree textarea[data-id="${it[0].id}"]`), pos = t ? readEditorRange(it[0], t).start : null;
   (back ? it.slice().reverse() : it).forEach(n => back ? outdent(n) : indent(n));
   render(sel.size || photoCaret ? null : it[0].id, pos, {anchorId:it[0].id});
@@ -2339,7 +2490,7 @@ function insertSiblingAfter(n){
 
 function paint() { const mark = (n, p) => { const r = els.get(n), on = p || sel.has(n); if (r) r.classList.toggle('sel', on); n.children.forEach(c => mark(c, on)); }; zoom.children.forEach(c => mark(c, false)); }
 function setSel(set) { sel.clear(); set.forEach(n => sel.add(n)); paint(); if (sel.size && ownedActiveElement() && ownedActiveElement().blur) ownedActiveElement().blur(); }
-const roots = () => { const o = []; (function w(n) { for (const c of n.children) sel.has(c) ? o.push(c) : w(c); })(zoom); return o; };
+const roots = () => { const o = []; (function w(n) { for (const c of topicChildren(n)) sel.has(c) ? o.push(c) : w(c); })(zoom); return o; };
 function pick(n, e) {
   const l = vis(), a = l.indexOf(anchor);
   if (e.shiftKey && a > -1) { const b = l.indexOf(n); cursor = n; setSel(new Set(l.slice(Math.min(a, b), Math.max(a, b) + 1))); }
@@ -2363,11 +2514,11 @@ if (window.visualViewport) {
   listen(window.visualViewport, 'scroll', checkFocusGeometry);
 }
 container.appendChild(dropLine);
-let dropT = null, dropIn = null;
+let dropT = null, dropIn = null, topicDropBlocked = false;
 const depthOf = n => { let d = 0; for (let x = par.get(n); x && x !== zoom; x = par.get(x)) d++; return d; };
 const inDrag = n => { for (let x = n; x; x = par.get(x)) if (dragSet.includes(x)) return true; return false; };
 const nextFree = (p, from) => { for (let i = from; i < p.children.length; i++) if (!dragSet.includes(p.children[i])) return p.children[i]; return null; };
-function clearDrop() { dropT = null; dropLine.style.display = 'none'; if (dropIn) { dropIn.classList.remove('drop-in'); dropIn = null; } }
+function clearDrop() { dropT = null; topicDropBlocked = false; dropLine.style.display = 'none'; if (dropIn) { dropIn.classList.remove('drop-in'); dropIn = null; } }
 function aimDrop(e) {
   clearDrop();
   const list = vis().filter(n => !inDrag(n)); if (!list.length) return;
@@ -2377,6 +2528,10 @@ function aimDrop(e) {
   const f = (y - rects[i].top) / rects[i].height;
   if (f >= .33 && f <= .67) { const n = list[i]; if(n.photos)return; dropT = { parent: n, before: null, open: true }; dropIn = els.get(n); dropIn.classList.add('drop-in'); return; }
   const g = f < .5 ? i : i + 1, p = list[g - 1], nx = list[g];
+  // The same compressed gap cannot mean both after 3 and before 7. Use full view.
+  if (p && nx && topicView()?.active) {
+    if (crossesTopicGap(p, nx)) { topicDropBlocked = true; return; }
+  }
   let ref, ry, t, childIndent = 0;
   if (!p || (nx && par.get(nx) === p)) { ref = nx; ry = rects[g].top; t = { parent: par.get(nx), before: nx }; }
   // Owner-approved leaf-gap enhancement (2026-10-16): 32px is the existing .kids margin + border + padding.
@@ -2398,7 +2553,8 @@ function aimDrop(e) {
   Object.assign(dropLine.style, { display: 'block', left: rr.left + childIndent + 'px', width: rr.width - childIndent + 'px', top: ry - 1 + 'px' });
 }
 function dropTo(items, t) {
-  if(t.parent.photos)return;
+  const subject = currentSubject();
+  if(t.parent.photos || subject && !isWithin(t.parent,subject.id) || !inTopicView(t.parent) || items.some(node => !inTopicView(node)))return;
   items.forEach(rm);
   clearSpacerKind(t.parent);
   if (t.open) writeViewOpen(t.parent, true);
@@ -2406,9 +2562,9 @@ function dropTo(items, t) {
   k.splice(i < 0 ? k.length : i, 0, ...items);
   render(null, undefined, {anchorId:(t.before ?? t.parent).id});
 }
-listen(treeEl, 'dragover', e => { if (!dragSet) return; aimDrop(e); if (dropT) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } });
+listen(treeEl, 'dragover', e => { if (!dragSet) return; aimDrop(e); if (dropT || topicDropBlocked) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } });
 listen(treeEl, 'dragleave', e => { if (!treeEl.contains(e.relatedTarget)) clearDrop(); });
-listen(treeEl, 'drop', e => { if (!dragSet) return; e.preventDefault(); const t = dropT, items = dragSet; dragSet = null; clearDrop(); if (t) dropTo(items, t); });
+listen(treeEl, 'drop', e => { if (!dragSet) return; e.preventDefault(); const t = dropT, items = dragSet, blocked = topicDropBlocked; dragSet = null; clearDrop(); if (t) dropTo(items, t); else guardTopicBoundary(blocked); });
 function delItems(items, {focusPrevious = true} = {}) {
   if (!focusPrevious) blurOutlineText();
   const focusRemoved = zoom !== root && items.some(node => isWithin(zoom, node.id));
@@ -2528,18 +2684,12 @@ listen(childRowToggle,'click',()=>{
 listen(sizeScope,'change',()=>{if(sizeField.composing||historyComposing){sizeScope.checked=sizeInclude;return;}numericBindings.forEach(b=>b.finish());commitSize();sizeInclude=sizeScope.checked;});
 listen(container.querySelector('#ol-size-reset'),'click',()=>{numericBindings.forEach(b=>b.finish());if(commitSize())presentationCommand('size',menuNode,1,true);});
 for(const [id,direction]of [['ol-size-down',-1],['ol-size-up',1]])numericBindings.push(createNumericStepper({button:container.querySelector('#'+id),direction,scale:true,valueAt:mapSizeAt,read:()=>menuNode?.mapSize??1,bounds:()=>({min:MIN_MAP_SIZE,max:MAX_MAP_SIZE}),allowed:()=>(!sizeSession||adjustment?.token===sizeSession.token)&&!sizeField.composing&&!historyComposing&&menu.classList.contains('show')&&!!menuNode&&par.has(menuNode),step:()=>{if(commitSize())presentationCommand('size',menuNode,normalizeMapSize((menuNode.mapSize??1)*Math.pow(1.1,direction)));},write:value=>presentationCommand('size',menuNode,value),start:()=>{if(!commitSize())return false;const token=beginAdjustment('outline');if(!token)return false;sizeSession={node:menuNode,include:sizeInclude,entries:captureSizeBaseline(menuNode,sizeInclude),token};return true;},finish:()=>{const session=sizeSession;sizeSession=null;if(session)endAdjustment(session.token);}}));
-let pinnedFocusId = null, menuNode = null;
+let menuNode = null;
 const sizeField=numericSelection.register(sizeInput,{
   precision:2,read:()=>menuNode?.mapSize??1,format:displayMapSize,
   bounds:()=>({min:MIN_MAP_SIZE,max:MAX_MAP_SIZE}),write:value=>presentationCommand('size',menuNode,value),
   onCompose:()=>numericBindings.forEach(binding=>binding.finish()),
 });
-function setPinnedFocus(nodeId) {
-  if (nodeId !== null && !Number.isInteger(nodeId)) throw new TypeError('Expected a pinned node ID or null');
-  if (destroyed) return;
-  pinnedFocusId = nodeId;
-  menu.querySelector('[data-a="pinFocus"]').textContent = menuNode?.id === pinnedFocusId ? 'Unpin Focus' : 'Pin Focus';
-}
 const zoomToNodeAction = menu.querySelector('[data-a="zoomToNode"]');
 function canZoomToNode(node) {
   return subscribers.get('zoomToNode').size > 0 && !!node && node.kind !== 'spacer' &&
@@ -2554,9 +2704,7 @@ function syncMenuActions(){
   menu.querySelector('[data-a="importFile"]').hidden = importHidden;
   menu.querySelector('[data-group="import"]').hidden = importHidden;
   zoomToNodeAction.hidden = menu.classList.contains('size-only') || !canZoomToNode(n);
-  const placeholder = !subscribers.get('pinFocus').size || n === phNode && phOwner && phOwner.children.length === 1 && !n.text && !n.children.length;
-  menu.querySelector('[data-a="pinFocus"]').hidden = placeholder;
-  menu.querySelector('[data-group="pin"]').hidden = placeholder; setPinnedFocus(pinnedFocusId);
+
   // Owner V1.1 override of the historical full-menu requirement: use actual subtree depth,
   // not the currently expanded/search-filtered rows. Selected roots share one menu policy.
   const hasChildren = menuT.some(n => realChildren(n).length), hasGrandchildren = menuT.some(n => realChildren(n).some(c => realChildren(c).length));
@@ -2571,7 +2719,7 @@ function openMenu(n, b, sizeOnly = false) {
   depthController?.close();topMenu.classList.remove('show'); positionMenu(menu, r);
   if (sizeOnly) sizeInput.focus({preventScroll:true});
 }
-const setOpen = (n, o) => { const children = realChildren(n); if (children.length) setNodeOpen(n, o); children.forEach(c => setOpen(c, o)); };
+const setOpen = (n, o) => { const children = realChildren(n).filter(inTopicView); if (children.length) setNodeOpen(n, o); children.forEach(c => setOpen(c, o)); };
 menu.onclick = e => {
   const a = e.target.dataset.a; if (!a || e.target.hidden) return;numericBindings.forEach(b=>b.finish());if(!commitSize())return;if(a==='spacer'||a==='removeSpacer'){presentationCommand(a);return;} menu.classList.remove('show');
   if(a==='description'){
@@ -2582,8 +2730,7 @@ menu.onclick = e => {
     }
     return;
   }
-  if (a === 'pinFocus') { if (menuNode && !menu.querySelector('[data-a="pinFocus"]').hidden) emit('pinFocus', {nodeId:menuNode.id,action:menuNode.id===pinnedFocusId?'unpin':'pin'}); }
-  else if (a === 'zoomToNode') {
+  if (a === 'zoomToNode') {
     if (canZoomToNode(menuNode) && find(root, menuNode.id) === menuNode) emit('zoomToNode', {nodeId:menuNode.id});
   }
   else if (a === 'addPhoto') choosePhoto(menuNode);
@@ -2596,6 +2743,7 @@ listen(document, 'click', e => { if (menu.classList.contains('show') && !menu.co
 
 function deleteEmptyAfterPhoto(n, previous) {
   if (!previous?.photos || !isEmptyTextLeaf(n)) return false;
+  if (guardTopicBoundary(crossesTopicGap(previous, n))) return true;
   record();
   rm(n);
   render(undefined, undefined, {anchorId:previous.id});
@@ -2626,6 +2774,7 @@ function keys(e, n, t) {
   if (e.key === 'Backspace' && pos === 0 && end === 0) {
     if (n.photos) { e.preventDefault(); return; }
     const prev = adjacentVisibleNode(n, -1);
+    if (guardTopicBoundary(crossesTopicGap(prev, n))) { e.preventDefault(); return; }
     if (prev?.photos && !n.children.length) {
       e.preventDefault();
       deleteEmptyAfterPhoto(n, prev);
@@ -2637,7 +2786,7 @@ function keys(e, n, t) {
       // Preserve canonical concatenation and its first description boundary.
       setNodeText(prev,left.hasDescription?{...left,description:left.description+n.text}:{title:left.title+right.title,description:right.description,hasDescription:right.hasDescription});if(prev.text!=='')clearSpacerKind(prev); if (searching()) sKeep.add(prev); rm(n); render(prev.id, at);
     } else if (!n.children.length && !prev && p.children.length > 1) {
-      e.preventDefault(); const nx = p.children[1]; rm(n); render(nx.id, 0);
+      e.preventDefault(); const nx = topicView()?.active ? shownKids(p).find(child => child !== n) : p.children[1]; if (!nx) return; rm(n); render(nx.id, 0);
     }
     return;
   }
@@ -2645,7 +2794,7 @@ function keys(e, n, t) {
     const up = e.key === 'ArrowUp';
     if (e.altKey && e.shiftKey) {
       e.preventDefault(); const i = p.children.indexOf(n), j = i + (up ? -1 : 1);
-      if (j >= 0 && j < p.children.length) { [p.children[i], p.children[j]] = [p.children[j], p.children[i]]; render(n.id, pos); }
+      if (j >= 0 && j < p.children.length) { if (guardTopicBoundary(!inTopicView(p.children[j]))) return; [p.children[i], p.children[j]] = [p.children[j], p.children[i]]; render(n.id, pos); }
       return;
     }
     if (mod) {
@@ -2757,22 +2906,22 @@ listen(document, 'paste', e => {
 }, true);
 
 const outlineFileInput = container.querySelector('#ol-import-file');
-let pendingFileTarget, fileRequest = 0;
+let pendingFileTarget, pendingSubjectId = null, fileRequest = 0;
 function canImportInto(node) {
   return !!node && par.has(node) && node.kind !== 'spacer' && !node.photos && !node.text.includes('\n') &&
     !node.text.trim() && !realChildren(node).length;
 }
-function chooseOutlineFile(target) {
+function chooseOutlineFile(target, subjectId = null) {
   if (historyComposing || (target && !canImportInto(target))) return;
   fileRequest++;
-  pendingFileTarget = target;
+  pendingFileTarget = target; pendingSubjectId = subjectId;
   outlineFileInput.value = '';
   try { outlineFileInput.click(); }
   catch (_) { pendingFileTarget = undefined; toast('Could not open the file picker'); }
 }
 listen(outlineFileInput, 'cancel', () => { pendingFileTarget = undefined; });
 listen(outlineFileInput, 'change', async () => {
-  const file = outlineFileInput.files[0], target = pendingFileTarget, request = fileRequest;
+  const file = outlineFileInput.files[0], target = pendingFileTarget, subjectId = pendingSubjectId, request = fileRequest;
   pendingFileTarget = undefined;
   outlineFileInput.value = '';
   if (!file || target === undefined) return;
@@ -2780,6 +2929,7 @@ listen(outlineFileInput, 'change', async () => {
   if (!zip && !/\.txt$/i.test(file.name)) { toast('Choose an outline text or project file'); return; }
   if (zip && file.size > photoZipLimit) { toast('This project file is too large'); return; }
   const currentRequest = () => !destroyed && request === fileRequest;
+  const destination = () => subjectId === null ? root : root.children.find(node => node.id === subjectId && node.kind !== 'spacer' && !node.photos);
   let items, assets;
   try {
     const bytes = await file.arrayBuffer();
@@ -2800,16 +2950,17 @@ listen(outlineFileInput, 'change', async () => {
   }
   if (!items.length) { toast('This text file is empty'); return; }
   if (historyComposing) { toast('Finish typing and try importing again'); return; }
-  if (target && !canImportInto(target)) { toast('The import target is no longer empty or available'); return; }
+  if (!destination() || target && !canImportInto(target)) { toast('The import target is no longer empty or available'); return; }
   if (assets) {
     try { await photoService.write(assets); }
     catch (_) { if (currentRequest()) toast('Could not store the photos. The outline was not changed.'); return; }
     if (!currentRequest()) return;
-    if (historyComposing || target && !canImportInto(target)) { toast('The import target is no longer available'); return; }
+    if (historyComposing || !destination() || target && !canImportInto(target)) { toast('The import target is no longer available'); return; }
   }
   record();
-  discardUnusedPlaceholder(target ?? root);
-  placeItems(items, target, !!target);
+  discardUnusedPlaceholder(target ?? destination());
+  if (subjectId !== null) destination().children.push(...items);
+  else placeItems(items, target, !!target);
   if (zip && target) writeViewOpen(target, items[0].open);
   if (target && searching()) {
     sKeep.add(target);
@@ -2817,7 +2968,7 @@ listen(outlineFileInput, 'change', async () => {
   }
   depthController?.invalidate();
   render();
-  toast(target ? 'Imported here' : 'Imported to Home', baseToastDuration);
+  toast(target || subjectId !== null ? 'Imported here' : 'Imported to Home', baseToastDuration);
 });
 
 // REQUIREMENT: export text is always 2-space indent and a "- " prefix. Not configurable. visible=true skips children of collapsed bullets.
@@ -2832,7 +2983,7 @@ function photoLabel(count, {titleCase = false} = {}) {
 }
 function serializeOutline(list, visible, photoMarkers = false) {
   const entries=[];
-  (function w(l,d){for(const n of l){if(n===phNode&&!n.text)continue;entries.push({n,d});w(visible?shownKids(n):n.children,d+1);}})(list||(zoom!==root?[zoom]:visible?shownKids(zoom):zoom.children),0);
+  (function w(l,d){for(const n of l){if(n===phNode&&!n.text)continue;entries.push({n,d});w(visible?shownKids(n):n.children,d+1);}})(list||(!isHome()?[zoom]:visible?shownKids(zoom):zoom.children),0);
   const extended = entries.some(({n}) => n.childrenInRow || n.titleLineCount > 1 || n.kind === 'spacer' || (n.mapSize ?? 1) !== 1);
   const out=entries.map(({n,d})=>{
     const photoCount = photoMarkers ? n.photos?.length : 0;
@@ -2921,7 +3072,8 @@ function outlineFileName(first) {
 async function outputOutlineText(button, list) {
   const {a, scope} = button.dataset;
   try {
-    const {text, first, entries} = serializeOutline(scope === 'all' ? root.children : list, scope === 'visible', a === 'copy');
+    const subject = button.closest('#ol-topMenu') ? currentSubject() : null;
+    const {text, first, entries} = serializeOutline(scope === 'all' ? (subject ? subject.children : root.children) : list, scope === 'visible', a === 'copy');
     const hasPhotos = entries.some(({n}) => n.photos);
     if (!text) { toast(a === 'copy' ? 'Nothing to copy' : 'Nothing to export'); return; }
     if (a === 'copy') {
@@ -2951,8 +3103,8 @@ async function outputOutlineText(button, list) {
 listen(document, 'keydown', e => { if (!ownsEvent(e)) return; if (e.key === 'Escape') { topMenu.classList.remove('show'); menu.classList.remove('show'); } });
 function setAll(open) {
   depthController?.invalidate();
-  if (zoom !== root) setOpen(zoom, open);
-  else realChildren(zoom).forEach(node => setOpen(node, open));
+  if (!isHome()) setOpen(zoom, open);
+  else realChildren(zoom).filter(inTopicView).forEach(node => setOpen(node, open));
   render();
 }
 // Measure actual menu height; long menus remain reachable in a short visual viewport.
@@ -2987,11 +3139,11 @@ function createDepthController(){
   const available=()=>!disposed&&!destroyed&&visibleHost()&&!searching()&&!historyComposing&&!field.composing&&(zoom===root||par.has(zoom));
   // Reachability determines visible match; every real descendant contributes to normalization.
   function analyze(level){
-    const scopeOpen = zoom === root || viewOpen(zoom);
+    const scopeOpen = isHome() || viewOpen(zoom);
     let max=0,maxVisible=0,endpointSum=0,endpointCount=0,deepestOpen=0,shallowestClosed=Infinity;const changes=[],stack=zoom===root||par.has(zoom)?[{node:zoom,depth:0,reachable:true}]:[];
     if (stack.length && !scopeOpen && realChildren(zoom).length) changes.push({node:zoom,open:true});
     while(stack.length){
-      const {node,depth,reachable}=stack.pop(),children=realChildren(node),expanded=viewOpen(node);
+      const {node,depth,reachable}=stack.pop(),children=realChildren(node).filter(inTopicView),expanded=viewOpen(node);
       if(depth){
         max=Math.max(max,depth);
         if(reachable){maxVisible=Math.max(maxVisible,depth);if(!children.length||!expanded){endpointSum+=depth;endpointCount++;}}
@@ -3113,17 +3265,19 @@ moreBtn.onclick = e => {
   e.stopPropagation(); menu.classList.remove('show');
   if (topMenu.classList.contains('show')) {depthController.close();topMenu.classList.remove('show');}
   else {
-    topMenu.querySelectorAll('[data-scope="focus"]').forEach(button => { button.hidden = zoom === root; });
+    updateWorkspaceMenu();
     depthController.refresh();positionMenu(topMenu, moreBtn.getBoundingClientRect(), true);
+    const importBtn = topMenu.querySelector('[data-a="importFile"]');
+    if (importBtn.scrollWidth > importBtn.clientWidth) importBtn.title = importBtn.textContent; else importBtn.removeAttribute('title');
   }
 };
 topMenu.onclick = e => {
   const a = e.target.dataset.a; if (!a || e.target.hidden) return; depthController.close();topMenu.classList.remove('show');
-  if (a === 'clearAll') clearAll();
+  if (a === 'clearAll') { const subject=currentSubject(); if(subject)emit('clearSubject',{id:subject.id,label:workspaceLabel(subject)});else clearAll(); }
   else if (a === 'expandAll') setAll(true); else if (a === 'collapseAll') setAll(false);
   // Current owner override: Export Focus retains historical zoom scope; Export All uses Home.
   else if (a === 'copy' || a === 'download') outputOutlineText(e.target, null);
-  else if (a === 'importFile') chooseOutlineFile(null);
+  else if (a === 'importFile') chooseOutlineFile(null, currentSubject()?.id ?? null);
   else if (a === 'textStyle') {
     const plain = e.target.dataset.style === 'plain';
     if (plain === plainText) return;
@@ -3140,9 +3294,11 @@ topMenu.onclick = e => {
 };
 
 // Clear the complete Home tree, with one history entry even after recent typing.
-function clearAll() {
+function clearAll(subjectId) {
+  const scope = subjectId === undefined ? currentSubject() || root : root.children.find(node=>node.id===subjectId);
+  if (!scope || historyComposing || historyBusy) return false;
   depthController?.invalidate();record();
-  root.children.length = 0; zoom = root; focusVisits.length = 0; phNode = phOwner = null;
+  scope.children.length = 0; zoom = scope; focusVisits.length = 0; phNode = phOwner = null;
   sel.clear(); anchor = cursor = null;
   saveBlocked = false;
   const wasSearching = searching(); endSearch();
@@ -3522,10 +3678,11 @@ listen(document, 'touchend', e => {
     dropT && (dropT.parent === root || par.has(dropT.parent)) && !inDrag(dropT.parent) &&
     (!dropT.before || dropT.parent.children.includes(dropT.before));
   const target = valid && touchInside(t.clientX,t.clientY) ? dropT : null, items = dragSet;
+  const blocked = topicDropBlocked && touchInside(t.clientX,t.clientY);
   cancelTouch(target ? 'completed cleanup' : 'release without valid target');
   if (target && items?.length && !destroyed) {
     dropTo(items,target);
-  }
+  } else guardTopicBoundary(blocked);
 }, {capture:true, passive:false});
 listen(document, 'touchcancel', () => cancelTouch('touchcancel'), true);
 listen(document, 'pointercancel', () => cancelTouch('pointercancel'), true);
@@ -4071,7 +4228,109 @@ function syncPhotoRow(binding) {
   if (binding.photos && binding.host.lastElementChild !== binding.photos) binding.host.append(binding.photos);
 }
 
+// Workspace commands share the original editing/navigation/history operations.
+function initializeWorkspace() {
+  if (!opts.subjectWorkspace || workspaceVersion === 1 || saveBlocked) return;
+  try {
+    const legacy = localStorage.getItem(KEY);
+    const next = migrateSubjectOutline(JSON.parse(snap(false)));
+    if (legacy !== null && localStorage.getItem('moa:workspace:legacy') === null)
+      localStorage.setItem('moa:workspace:legacy', legacy);
+    const saved = JSON.stringify(next);
+    localStorage.setItem(KEY, saved);
+    workspaceVersion = 1; root = updateUidFromTree(next.root);
+    zoom = find(root, next.zoom); lastSavedValue = saved;
+    loadedPresentationSnapshot = null;
+  } catch (_) {
+    migrationFailed = true;
+    toast('Could not prepare subjects. Your original outline is kept. You can edit and export in memory; free storage and reload to retry.');
+  }
+}
+// The data root stays global; only the visible Home boundary is subject-local.
+function isHome(node = zoom) { return node === root || !!(opts.subjectWorkspace && workspaceVersion === 1 && root.children.includes(node)); }
+function ensureSubjectHome() {
+  if (!opts.subjectWorkspace || workspaceVersion !== 1 || migrationFailed || saveBlocked || zoom !== root) return;
+  let subject = root.children.find(node => node.kind !== 'spacer');
+  if (!subject) { subject = mk('Subject 1'); root.children.push(subject); }
+  zoom = subject;
+}
+function renameSubjects(changes) {
+  if (!Array.isArray(changes) || new Set(changes.map(change=>change.id)).size !== changes.length) return false;
+  const edits = changes.map(change=>({node:root.children.find(node=>node.id===change.id && node.kind!=='spacer'),text:change.text}));
+  if (edits.some(edit=>!edit.node || edit.node.photos || typeof edit.text!=='string' || !edit.text.trim())) return false;
+  const changed = edits.filter(edit=>splitNodeText(edit.node.text,edit.node.titleLineCount).title!==edit.text.trim());
+  if (!changed.length) return true;
+  if (!prepareWorkspaceChange()) return false;
+  for (const {node,text} of changed) setNodeText(node,{...splitNodeText(node.text,node.titleLineCount),title:text.trim()});
+  render(); return true;
+}
+function deleteSubject(id) {
+  const subject = root.children.find(node => node.id === id && node.kind !== 'spacer');
+  if (!subject || !prepareWorkspaceChange()) return false;
+  const active = currentSubject() === subject, index = root.children.indexOf(subject);
+  root.children.splice(index,1);
+  if (active) {
+    const remaining = root.children.filter(node => node.kind !== 'spacer');
+    zoom = remaining[Math.min(index,remaining.length-1)] || root;
+    focusVisits.length = 0; phNode = phOwner = null; endSearch(false);
+  }
+  ensureSubjectHome(); render(); return true;
+}
+function currentSubject(start = zoom) {
+  if (!opts.subjectWorkspace || workspaceVersion !== 1 || start === root) return null;
+  let node = start;
+  while (par.get(node) && par.get(node) !== root) node = par.get(node);
+  return root.children.includes(node) && node.kind !== 'spacer' ? node : null;
+}
+function workspaceLabel(node) {
+  return node.photos ? photoLabel(node.photos.length, {titleCase:true}) :
+    splitNodeText(node.text,node.titleLineCount).title.replace(/\n/g,' ').trim() || 'Untitled';
+}
+function getWorkspace() {
+  const subject = currentSubject();
+  const real = node => node.kind !== 'spacer' && !(node === phNode && phOwner?.children.length === 1 && !node.text && !node.children.length);
+  const describe = node => ({id:node.id, label:workspaceLabel(node)});
+  return {ready:workspaceVersion === 1 && !migrationFailed, subjectId:subject?.id ?? null,
+    focusTopics:hasFocusTopics(subject), topicViews:snapshotTopicViews(),
+    zoomId:zoom === root ? null : zoom.id, label:zoom === root ? 'Manage subjects' : workspaceLabel(zoom),
+    subjects:root.children.filter(real).map(node => ({...describe(node), lectures:node.children.filter(real).map(describe)}))};
+}
+function navigateTo(nodeId, {clearSearch = false} = {}) {
+  if (destroyed || historyComposing) return false;
+  const node = nodeId === null ? (currentSubject() || root) : find(root,nodeId);
+  if (!node || node.kind === 'spacer') return false;
+  if (clearSearch) endSearch(false);
+  if (node === zoom) { if (clearSearch) render(); return true; }
+  navigate(node); return true;
+}
+function prepareWorkspaceChange() {
+  if (destroyed || historyComposing || historyBusy) return false;
+  endAdjustment();record();return true;
+}
+function createSubject(name) {
+  if (destroyed || historyComposing || workspaceVersion !== 1 || migrationFailed) return false;
+  if (name !== undefined && (typeof name !== 'string' || !name.trim())) return false;
+  if (!prepareWorkspaceChange()) return false;
+  const labels = new Set(root.children.map(node => node.text));
+  let number = 1; while (labels.has('Subject ' + number)) number++;
+  const subject = mk(name === undefined ? 'Subject ' + number : name.trim());
+  discardUnusedPlaceholder(root); root.children.push(subject); par.set(subject,root);
+  endSearch(false); navigate(subject, true); return true;
+}
+function updateWorkspaceMenu() {
+  const subject = currentSubject(), importBtn = topMenu.querySelector('[data-a="importFile"]');
+  topMenu.querySelectorAll('[data-scope="focus"]').forEach(button => {button.hidden = zoom === root || zoom === subject;});
+  importBtn.textContent = 'Import File to ' + (subject ? workspaceLabel(subject) : 'Home');
+  importBtn.disabled = !!subject?.photos;
+  topMenu.querySelector('[data-a="clearAll"]').hidden = false;
+  for (const button of topMenu.querySelectorAll('[data-scope="all"]')) {
+    button.textContent = (button.dataset.a === 'copy' ? 'Copy ' : 'Export ') + 'All';
+  }
+}
+
 load();
+initializeWorkspace();
+initializeTopicViews();
 if (saveBlocked) blockedTree = JSON.stringify(JSON.parse(snap()).root);
 render();
 listen(window, 'pagehide', flushSave);
@@ -4081,7 +4340,7 @@ if (!persistRequested) {
   try { const request = navigator.storage?.persist?.(); if (request && typeof request.catch === 'function') request.catch(() => {}); } catch (_) {}
 }
 initializePublication();
-return { on, getSnapshot, revealNode, acquirePhoto: photoService.acquire, getSearchQuery, destroy, showToast: toast, reportSaveFailure, setPaneMode, commitHostHistory, runHistory, setPinnedFocus, beginHostAdjustment, endHostAdjustment };
+return { on, getSnapshot, revealNode, acquirePhoto: photoService.acquire, getSearchQuery, destroy, showToast: toast, reportSaveFailure, setPaneMode, commitHostHistory, runHistory, getWorkspace, navigateTo, createSubject, renameSubjects, deleteSubject, clearSubject:clearAll, prepareWorkspaceChange, setTopicFocus, beginHostAdjustment, endHostAdjustment };
 }
-window.Outliner = { version: '1.24.7', apiVersion: 1, capabilities: ['outline-reveal-v1', 'zoom-to-node-v1', 'snapshot-v1', 'photo-attachments-v1', 'node-title-lines', 'change-event', 'toggle-event', 'zoom-event', 'storage-feedback', 'toast-v1', 'pane-controls', 'header-content', 'host-history', 'pin-focus-menu-v1', 'outline-focus-history-v1', 'focus-collapse-v1', 'focus-expansion-v1', 'search-query-v1', 'node-presentation-v1', 'node-presentation-v2', 'node-presentation-v3', 'numeric-stepper-v1', 'numeric-select-all-v1', 'numeric-input-commit-v1', 'adjustment-history-v1', 'expansion-level-event-v1'], createNumericStepper, bindNumericInputs, mount };
+window.Outliner = { version: '1.26.3', apiVersion: 1, capabilities: ['outline-reveal-v1', 'zoom-to-node-v1', 'snapshot-v1', 'photo-attachments-v1', 'node-title-lines', 'change-event', 'toggle-event', 'zoom-event', 'storage-feedback', 'toast-v1', 'pane-controls', 'header-content', 'host-history', 'subject-workspace-v2', 'subject-management-v2', 'topic-focus-v1', 'outline-focus-history-v1', 'focus-collapse-v1', 'focus-expansion-v1', 'search-query-v1', 'node-presentation-v1', 'node-presentation-v2', 'node-presentation-v3', 'numeric-stepper-v1', 'numeric-select-all-v1', 'numeric-input-commit-v1', 'adjustment-history-v1', 'expansion-level-event-v1'], createNumericStepper, bindNumericInputs, mount };
 })();

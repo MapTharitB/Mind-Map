@@ -21,8 +21,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans
 
 .shell-button{font:inherit;font-size:13px;background:var(--btn);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:5px 11px;cursor:pointer;white-space:nowrap}
 .shell-button:hover,.shell-button:focus-visible{border-color:var(--accent)}
-.shell-button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
-.shell-button:disabled{cursor:default;opacity:.5}
+.shell-button:disabled,.workspace-dialog button:disabled{cursor:default;opacity:.5}
 #errors{position:fixed;left:14px;bottom:14px;max-width:calc(100% - 28px);max-height:20vh;overflow:auto;z-index:60;pointer-events:none}
 #errors p{margin:0;padding:6px 14px;font-size:13px;line-height:20px;border-bottom:1px solid var(--line);background:var(--page);overflow-wrap:anywhere}
 #workspace{flex:1;min-height:0;min-width:0;position:relative;isolation:isolate}
@@ -46,13 +45,14 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans
 .brand-title{font-size:13px;font-weight:600}.brand-credit{font-size:8px;font-weight:400;color:var(--mute)}
 .brand-title-only .brand-credit,.brand-icon .brand-copy{display:none}
 .sync-group{display:flex;gap:4px;flex:none;margin-left:auto}
-.sync-group .shell-button{height:44px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:transparent;color:color-mix(in srgb,var(--ink) 35%,var(--btn));font:400 12px 'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif;white-space:nowrap;cursor:pointer}
-/* Shared sync states: touch hover must not override OFF; keyboard focus keeps its visible ring. */
-@media(hover:hover){.sync-group .shell-button:enabled:hover{background:var(--halo);border-color:var(--line);color:var(--ink)}.sync-group .shell-button:enabled[aria-pressed=true]:hover{background:var(--control-selected-hover-bg);border-color:transparent;color:var(--control-selected-ink)}}
-.sync-group .shell-button[aria-pressed=true]{background:var(--control-selected-bg);border-color:transparent;color:var(--control-selected-ink)}
+.sync-group .shell-button,#subject-controls button{height:44px;padding:0 8px;border:1px solid var(--line);border-radius:6px;font:400 12px 'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif;white-space:nowrap;cursor:pointer}
+/* Shared header state colors: touch hover must not override OFF; keyboard focus keeps its visible ring. */
+.shell-button:is([aria-pressed=false],[data-active=false]){background:transparent;color:color-mix(in srgb,var(--ink) 35%,var(--btn))}
+.shell-button:is([aria-pressed=true],[data-active=true]){background:var(--control-selected-bg);border-color:transparent;color:var(--control-selected-ink)}
+@media(hover:hover){.shell-button:is([aria-pressed=false],[data-active=false]):enabled:hover{background:var(--halo);border-color:var(--line);color:var(--ink)}.shell-button:is([aria-pressed=true],[data-active=true]):enabled:hover{background:var(--control-selected-hover-bg);border-color:transparent;color:var(--control-selected-ink)}}
 .sync-group button:focus-visible{outline:2px solid var(--accent);outline-offset:-4px}
 .brand-icon .sync-group{flex:1}.brand-icon .sync-group button{flex:1;width:0!important}
-.short-sync .long-label{display:none}.short-sync .short-label{display:inline}
+
 .brand-measure{position:absolute;visibility:hidden;pointer-events:none;width:max-content;display:flex;font-family:'Segoe UI',system-ui,-apple-system,sans-serif}
 #corner-toggle{position:absolute;left:calc(14px + env(safe-area-inset-left,0px));top:14px;width:44px;height:44px;z-index:33;padding:0;display:flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:7px;background:transparent;color:rgba(80,78,90,.45);line-height:0;cursor:pointer}
 @media(hover:hover){#corner-toggle:hover{color:rgba(60,58,80,.78);background:rgba(0,0,0,.07);border-color:rgba(0,0,0,.07)}}
@@ -81,7 +81,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans
 #divider::after{content:"";position:absolute;top:0;bottom:0;left:var(--divider-line-left,5px);width:2px;background:var(--line)}
 #divider:hover::after,#divider:focus-visible::after,.resizing #divider::after{background:var(--accent)}
 .resizing{cursor:ew-resize;user-select:none;-webkit-user-select:none}
-.short-label{display:none}
+
 .legacy-sync{position:absolute;right:16px;top:66px;z-index:22;width:auto;min-width:0!important}.legacy-sync .brand{display:none}.legacy-sync .sync-group button{width:auto!important}
 .legacy-sync~#corner-toggle{z-index:33}
 
@@ -111,10 +111,77 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans
 .leaf-option{display:flex;align-items:center;gap:8px;min-height:40px;max-width:100%;cursor:pointer}
 .leaf-option input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--accent)}
 .leaf-option:has(:disabled){color:var(--mute);cursor:default}
+/* Subject controls belong to the supplied Outliner header. */
+#subject-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;flex:none;min-width:0}
+#subject-controls button{width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.r12-supplied:not(.subjects-stacked) .sync-group{margin-left:auto}
+.moa-outliner.integrated-header .r12-header.subjects-stacked{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.moa-outliner.integrated-header .subjects-stacked .header-slot,.r12-supplied.subjects-stacked{display:contents}
+.r12-header.subjects-stacked .brand{grid-row:1;grid-column:1;justify-self:start}
+.r12-header.subjects-stacked .sync-group{grid-row:1;grid-column:1;justify-self:end}
+.r12-header.subjects-stacked .sync-group button{flex:none;width:var(--subject-sync-width)!important}
+.r12-header.subjects-stacked .pane-actions{grid-row:1;grid-column:2}
+.r12-header.subjects-stacked #subject-controls{grid-row:2;grid-column:1 / -1;width:100%;margin-top:4px}
+.workspace-dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:16px;width:min(440px,calc(100vw - 24px));max-height:calc(100dvh - 32px);overflow:auto;font:inherit}
+.workspace-dialog::backdrop{background:color-mix(in srgb,var(--bg) 70%,transparent)}
+.workspace-dialog form{margin:0}
+.workspace-dialog h2{font-size:18px;margin:0 0 8px;overflow-wrap:anywhere}
+#lecture-dialog p{font-size:13px;color:var(--mute)}
+.workspace-dialog button{min-height:44px;padding:6px 10px;font:inherit;font-size:13px;background:var(--btn);color:var(--ink);border:1px solid var(--line);border-radius:6px;cursor:pointer}
+.workspace-dialog :focus-visible,#subject-controls :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.workspace-dialog h2:focus,.workspace-dialog [data-quiet-focus]:focus,#subject-controls [data-quiet-focus]:focus{outline:none}
+#lecture-list{max-height:50dvh;overflow:auto;margin:8px 0}
+#lecture-list label{display:flex;align-items:center;gap:12px;min-height:44px;padding:6px 2px;font-size:14px;overflow-wrap:anywhere;cursor:pointer}
+#lecture-list input{width:18px;height:18px;flex:none;accent-color:var(--accent)}
+.lecture-bulk{display:flex;gap:8px;justify-content:flex-end}
+.workspace-dialog .lecture-bulk button{border-radius:999px;min-height:32px;padding:4px 10px}
+.dialog-actions{display:flex;gap:8px}.dialog-actions button{flex:1;width:0}
+.subject-management-row{display:flex;gap:8px;margin:8px 0}
+.subject-management-row input[type=text]{flex:1;min-width:0;width:0;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px;font:inherit}
+
+
+.subject-radio-target{display:flex;align-items:center;justify-content:center;flex:0 0 44px;height:44px;cursor:pointer}
+.subject-management-row input[type=radio]{appearance:none;-webkit-appearance:none;box-sizing:border-box;flex:none;width:16px;height:16px;margin:0;padding:0;border:1px solid var(--ink);border-radius:50%;background:transparent;cursor:pointer}
+.subject-management-row input[type=radio]:checked{background:radial-gradient(circle,var(--ink) 0 3.5px,transparent 3.5px)}
+.subject-manager-header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.workspace-dialog .subject-manager-header h2{margin:0}
+#subject-add{flex:none}
+.workspace-dialog .secondary-button{background:transparent}
+.workspace-dialog .secondary-button:active{background:var(--btn)}
+.subject-management-row button{box-sizing:border-box;width:60px;flex:none}
+.r12-header.subjects-stacked .brand-icon .sync-group{justify-self:stretch;margin-left:38px;display:flex;width:auto;min-width:0}
+.r12-header.subjects-stacked .brand-icon .sync-group button{flex:1;width:0!important}
+.workspace-dialog input:not([type=checkbox]):not([type=radio]){box-sizing:border-box;min-height:44px;padding:8px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;font:inherit}
+#subject-name{width:100%;margin:8px 0}
+.dialog-actions{margin-top:12px}
+.subject-management-row{flex-wrap:wrap}.subject-management-row .dialog-error{flex-basis:100%}
+.dialog-error{font-size:13px;color:var(--ink)}.dialog-error:empty{display:none}
 </style>
 </head>
 <body>
 <div id="errors" role="status" aria-live="polite"></div>
+
+<dialog class="workspace-dialog" id="lecture-dialog" aria-labelledby="lecture-title">
+  <form method="dialog">
+    <h2 id="lecture-title" tabindex="-1">Focus Topics</h2>
+
+    <div class="lecture-bulk"><button type="button" data-lectures="all">Select All</button><button type="button" data-lectures="none">Clear All</button></div>
+    <div id="lecture-list"></div>
+    <p id="lecture-error" class="dialog-error" role="alert"></p>
+    <div class="dialog-actions"><button class="secondary-button" value="cancel">Cancel</button><button id="lecture-apply" value="apply">Done</button></div>
+  </form>
+</dialog>
+<dialog class="workspace-dialog" id="subject-manager" aria-labelledby="subject-manager-title">
+  <div class="subject-manager-header"><h2 id="subject-manager-title" tabindex="-1">Subjects</h2><button type="button" id="subject-add" class="secondary-button" aria-label="New subject">+ New Subject</button></div>
+  <div id="subject-list"></div>
+  <form method="dialog"><div class="dialog-actions"><button value="apply">Done</button></div></form>
+</dialog>
+<dialog id="subject-create" class="workspace-dialog" aria-labelledby="subject-create-title">
+  <form><h2 id="subject-create-title">New Subject</h2><label for="subject-name">Subject name</label><input id="subject-name" autocomplete="off" required><p class="dialog-error" role="alert"></p><div class="dialog-actions"><button type="button" class="secondary-button" data-cancel>Cancel</button><button type="submit">Done</button></div></form>
+</dialog>
+<dialog id="workspace-confirm" class="workspace-dialog" aria-labelledby="confirm-title">
+  <form><h2 id="confirm-title"></h2><p id="confirm-message"></p><div class="dialog-actions"><button type="button" class="secondary-button" data-cancel>Cancel</button><button id="confirm-accept" type="submit"></button></div></form>
+</dialog>
 <main id="workspace">
   <section id="outline-host" aria-label="Outliner"></section>
   <div id="divider" role="separator" aria-label="Outline pane width" aria-orientation="vertical" aria-controls="outline-host" tabindex="0"></div>
@@ -178,14 +245,13 @@ if(ipadSafariShell)document.documentElement.classList.add('ipad-safari-shell');
    Relative sources get an encoded v query. Absolute HTTPS pins stay unchanged.
    A tag or full commit is a pin; @main/@latest is floating. No fallback version. */
 const MODULES = {
-  outliner: { src: './outliner.js', v: '1.24.7' },
+  outliner: { src: './outliner.js', v: '1.26.3' },
   mindmap: { src: './mindmap.js', v: '1.21.8' }
 };
 // BEGIN SYNC FILTER
-const effectiveMapFocus=(syncFocus,pinned,focus)=>pinned??(syncFocus?focus:null);
-function projectOutline(snapshot, syncCollapse, syncFocus, pinnedId = null, presentationSupported = true, sharedFocusCollapse = false) {
+function projectOutline(snapshot, syncCollapse, syncFocus, presentationSupported = true, sharedFocusCollapse = false) {
   if (!snapshot || !Array.isArray(snapshot.tree)) throw new TypeError('Invalid outline snapshot');
-  let zoomNode = null, pinnedNode = null;
+  let zoomNode = null;
   const seen = new Set(), nodes = [], search = snapshot.tree.slice().reverse();
   while (search.length) {
     const node = search.pop();
@@ -194,7 +260,6 @@ function projectOutline(snapshot, syncCollapse, syncFocus, pinnedId = null, pres
     if(node.childrenInRow!==undefined&&(node.childrenInRow!==true||node.kind==='spacer'))throw new TypeError('Invalid child-row metadata');
     seen.add(node.id);nodes.push(node);
     if (node.id === snapshot.zoomId) zoomNode = node;
-    if (node.id === pinnedId) pinnedNode = node;
     for (let i = node.children.length - 1; i >= 0; i--) search.push(node.children[i]);
   }
   // R11: prune the full tree bottom-up before focus/collapse; never mutate source nodes.
@@ -207,14 +272,16 @@ function projectOutline(snapshot, syncCollapse, syncFocus, pinnedId = null, pres
     }
   }
   // A valid zoom target pruned as an empty leaf means blank, not Home fallback.
-  const mapFocusNode = effectiveMapFocus(syncFocus,pinnedNode,zoomNode);
-  const start = mapFocusNode ? [mapFocusNode] : snapshot.tree;
-  const focusView = snapshot.focusViews?.find(view => view.id === mapFocusNode?.id);
+  const atSubjectHome = snapshot.subjectId !== undefined && snapshot.zoomId === snapshot.subjectId;
+  const mapFocusNode = syncFocus && !atSubjectHome ? zoomNode : null;
+  const topics = snapshot.subjectId !== undefined ? snapshot.tree.flatMap(subject => subject.children) : snapshot.tree;
+  const selectedView = syncFocus && snapshot.topicViews?.find(view => view.subjectId === snapshot.subjectId && view.active);
+  const selected = selectedView ? new Set(selectedView.ids) : null;
+  const start = mapFocusNode ? [mapFocusNode] : selected ? topics.filter(node => selected.has(node.id)) : topics;
+  const focusView = snapshot.focusViews?.find(view => view.id === (mapFocusNode?.id ?? (syncFocus && atSubjectHome ? snapshot.subjectId : null)));
   const expansion = focusView ? new Map(focusView.expansion) : null;
-  const collapseAnchor = snapshot.focusViews
-    ? (focusView ? null : pinnedNode)
-    : sharedFocusCollapse ? (pinnedNode === zoomNode ? null : pinnedNode) : pinnedNode || zoomNode;
-  const included=node=>surviving.has(node)&&node.kind!=='spacer',canonicalRoots=snapshot.tree.filter(included);
+  const collapseAnchor = snapshot.focusViews || sharedFocusCollapse ? null : zoomNode;
+  const included=node=>surviving.has(node)&&node.kind!=='spacer',canonicalRoots=(snapshot.subjectId !== undefined ? snapshot.tree.flatMap(subject => subject.children) : snapshot.tree).filter(included);
   const outlineStats={maxDepth:0,maxSiblings:0,rootCount:canonicalRoots.length,maxFirstLevel:Math.max(0,...canonicalRoots.map(node=>node.children.filter(included).length))},metrics=canonicalRoots.map(node=>({node,depth:0}));
   while(metrics.length){const {node,depth}=metrics.pop(),children=node.children.filter(included);if(node.kind!=='spacer')outlineStats.maxDepth=Math.max(outlineStats.maxDepth,depth);outlineStats.maxSiblings=Math.max(outlineStats.maxSiblings,children.length);for(const child of children)metrics.push({node:child,depth:depth+1});}
   const stack = [], lines = [], nodeIds = [], placeholderNodes = [], nodeTexts = [], nodeTitleLines = [], nodePresentation = [], nodeHasChildren = [];
@@ -238,11 +305,15 @@ const $ = id => document.getElementById(id);
 const workspace=$('workspace'), outlineHost=$('outline-host'), mapPane=$('map-pane'), divider=$('divider');
 // Shell owns supplied header content and its lifetime; module owns the slot/layout.
 const headerContent=document.createElement('div');headerContent.className='r12-supplied';
-headerContent.innerHTML='<div class="brand"><span class="brand-mark">M</span><span class="brand-copy"><span class="brand-title">Mind Map</span><span class="brand-credit">Made by Tharit Banchanurat</span></span></div><div class="sync-group">'+"      <button id=\"sync-collapse\" class=\"shell-button\" aria-label=\"Sync collapse\" aria-pressed=\"false\"><span class=\"long-label\">Sync collapse</span><span class=\"short-label\">Collapse</span></button>\n      <button id=\"sync-focus\" class=\"shell-button\" aria-label=\"Sync focus\" aria-pressed=\"true\"><span class=\"long-label\">Sync focus</span><span class=\"short-label\">Focus</span></button>\n"+'</div>';
+headerContent.innerHTML='<div class="brand"><span class="brand-mark">M</span><span class="brand-copy"><span class="brand-title">Mind Map</span><span class="brand-credit">Made by Tharit Banchanurat</span></span></div><div class="sync-group"><button id="sync-collapse" class="shell-button" aria-label="Sync Collapse" aria-pressed="false">Sync Collapse</button><button id="sync-focus" class="shell-button" aria-label="Sync Focus" aria-pressed="true">Sync Focus</button></div>';
 // Keep buttons available for legacy module wiring, then parent in the optional slot.
+const subjectControls=document.createElement('div');subjectControls.id='subject-controls';
+subjectControls.innerHTML='<button id="subject-button" class="shell-button" aria-haspopup="dialog" aria-controls="subject-manager" disabled>Subject</button><button id="lecture-picker" class="shell-button" aria-haspopup="dialog" aria-controls="lecture-dialog" data-active="false" disabled>Focus Topics</button>';
+headerContent.querySelector('.brand').after(subjectControls);
 headerContent.hidden=true;workspace.append(headerContent);
 const brandMeasure=document.createElement('div');brandMeasure.className='brand-measure';
-brandMeasure.innerHTML='<span class="brand-title">Mind Map</span><span class="brand-credit">Made by Tharit Banchanurat</span><span style="font:400 12px IBM Plex Sans,system-ui">Sync collapse</span><span style="font:400 12px IBM Plex Sans,system-ui">Collapse</span>';
+brandMeasure.innerHTML='<span class="brand-title">Mind Map</span><span class="brand-credit">Made by Tharit Banchanurat</span><span style="font:400 12px IBM Plex Sans,system-ui">Sync Collapse</span>';
+const mapLabelMeasure=document.createElement('span');brandMeasure.append(mapLabelMeasure);
 workspace.append(brandMeasure);
 let brandWidths=null,brandFrame=null;
 function measureBrand(invalidate=false){
@@ -251,16 +322,29 @@ function measureBrand(invalidate=false){
   brandFrame=requestAnimationFrame(()=>{
     brandFrame=null;if(headerContent.hidden)return;
     if(!brandWidths)brandWidths=[...brandMeasure.children].map(node=>node.getBoundingClientRect().width);
-    const [title,credit,label,short]=brandWidths,base=label+18,room=headerContent.clientWidth;
+    const header=headerContent.closest('.r12-header'),style=header&&getComputedStyle(header);
+    const room=header?header.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-(header.querySelector('.pane-actions')?.getBoundingClientRect().width||0)-4:headerContent.clientWidth;
+    const [title,credit,label]=brandWidths,base=label+18;
     const full=40+Math.max(title,credit),compact=40+title,sync=base*2+4;
-    const stage=room+.5>=full+8+sync?'full':room+.5>=compact+8+sync?'title':'icon';
+    const picker=$('lecture-picker'),pickerStyle=getComputedStyle(picker);
+    mapLabelMeasure.style.font=pickerStyle.font;mapLabelMeasure.textContent=picker.textContent;
+    const minimumButton=Math.ceil(mapLabelMeasure.getBoundingClientRect().width+parseFloat(pickerStyle.paddingLeft)+parseFloat(pickerStyle.paddingRight)+parseFloat(pickerStyle.borderLeftWidth)+parseFloat(pickerStyle.borderRightWidth));
+    const minimumControls=minimumButton*2+8;
+    const controlsWidth=Math.max(minimumControls,Math.min(368,room-full-sync-16));
+    const stacked=room+.5<full+16+minimumControls+sync;
+    subjectControls.style.width=stacked?'100%':controlsWidth+'px';
+    headerContent.classList.toggle('subjects-stacked',stacked);
+    headerContent.style.setProperty('--subject-sync-width',base+'px');
+    headerContent.closest('.r12-header')?.classList.toggle('subjects-stacked',stacked);
+    const available=stacked?room:room-controlsWidth-8;
+    const stage=available+.5>=full+8+sync?'full':available+.5>=compact+8+sync?'title':'icon';
     headerContent.classList.toggle('brand-title-only',stage==='title');headerContent.classList.toggle('brand-icon',stage==='icon');
-    headerContent.classList.toggle('short-sync',stage==='icon'&&room<30+8+sync-.5);
-    headerContent.style.minWidth=(30+8+2*Math.ceil(short+18)+4)+'px';
+
+    headerContent.style.minWidth=(30+8+sync)+'px';
     headerContent.querySelectorAll('.sync-group button').forEach(button=>button.style.width=base+'px');
   });
 }
-new ResizeObserver(()=>measureBrand()).observe(headerContent);
+new ResizeObserver(()=>measureBrand()).observe(outlineHost);
 document.fonts?.ready.then(()=>measureBrand(true));
 document.fonts?.addEventListener('loadingdone',()=>measureBrand(true));
 const errors=new Map();
@@ -412,66 +496,249 @@ const seedHistory=createSeedHistoryController({
   setSeed:seed=>{settings={...settings,colorSeed:seed};},
   reportError:error=>report('Mind Map',error),reportStorageFailure:historyStorageFailure,initialSeed:settings.colorSeed
 });
-// Focus ownership stays in the shell; map calls run only through guarded scheduling.
+// Shell owns checkbox UI/persistence; Outliner owns its view/history. Map calls stay guarded.
 function createMapFocusController(){
-  const valid=s=>s&&typeof s.syncFocus==='boolean'&&(s.pinnedId===null||Number.isInteger(s.pinnedId));
-  const saved=read('moa:map:focusState',{syncFocus:legacySyncFocus,pinnedId:null},valid);
-  let state={syncFocus:saved.syncFocus,pinnedId:saved.pinnedId},generation=0,fitIntent=null;
-  let outlineFocusId=null,mapFocusId=null;
-  const value=()=>({...state}),tag=s=>({kind:'map-focus',state:{...s}});
-  const contains=(snapshot,id)=>{const stack=snapshot.tree.slice();while(stack.length){const n=stack.pop();if(n.id===id)return true;for(const child of n.children)stack.push(child);}return false;};
-  function present(){
-    syncButtons();
-    try{if(outline&&window.Outliner.capabilities.includes('pin-focus-menu-v1')&&typeof outline.setPinnedFocus==='function')outline.setPinnedFocus(state.pinnedId);}catch(error){report('Outliner pin menu',error);}
+  const legacy = read('moa:map:focusState',{syncFocus:legacySyncFocus},value=>value&&typeof value.syncFocus==='boolean');
+  const valid=value=>value&&typeof value.syncFocus==='boolean'&&Array.isArray(value.excluded)&&value.excluded.every(
+    entry=>Array.isArray(entry)&&entry.length===2&&Number.isSafeInteger(entry[0])&&Array.isArray(entry[1])&&entry[1].every(Number.isSafeInteger));
+  const saved=read('moa:workspace:view',{syncFocus:legacy.syncFocus,excluded:[]},valid);
+  const state={syncFocus:saved.syncFocus};
+  const validTopics=value=>Array.isArray(value)&&value.every(view=>view&&Number.isSafeInteger(view.subjectId)&&typeof view.active==='boolean'&&Array.isArray(view.ids)&&view.ids.every(Number.isSafeInteger));
+  const initialTopicViews=read('moa:workspace:topics',null,value=>value===null||validTopics(value));
+  let descriptor=null,generation=0,scopeRevision=0,fitIntent=null,scopeKey=null,pickerSubject=null;
+  const subjectButton=$('subject-button'),picker=$('lecture-picker'),dialog=$('lecture-dialog'),list=$('lecture-list');
+  const removers=[];
+  function listen(target,type,handler){target.addEventListener(type,handler);removers.push(()=>target.removeEventListener(type,handler));}
+  function persist(){write('moa:workspace:view',{syncFocus:state.syncFocus,excluded:saved.excluded});}
+  function persistTopics(){write('moa:workspace:topics',outline.getWorkspace().topicViews);}
+  const topicSelected=(view,id)=>!view||view.ids.includes(id);
+  function refresh(){
+    if(!outline)return;
+    descriptor=outline.getWorkspace();
+    const subject=descriptor.subjects.find(node=>node.id===descriptor.subjectId);
+    subjectButton.textContent=subject?'Subject: '+subject.label:'Subject';
+    subjectButton.title=subjectButton.textContent;subjectButton.disabled=!descriptor.ready;
+    if(manager.open)reconcileSubjects();
+    picker.disabled=!descriptor.ready||!subject;
+    picker.dataset.active=String(descriptor.focusTopics===true);
+    const view=subject&&descriptor.topicViews.find(view=>view.subjectId===subject.id);
+    const selected=subject?subject.lectures.filter(node=>topicSelected(view,node.id)).length:0;
+    picker.textContent=subject?'Focus Topics: '+selected+' of '+subject.lectures.length:'Focus Topics';
+    persistTopics();
+    measureBrand();
+
+    picker.title='Choose topics to work on in the Outliner and Mind Map.';
+    if(dialog.open&&pickerSubject!==descriptor.subjectId)closePicker(false);
+    syncButtons();updateFit();
   }
-  function apply(value){
-    if(value?.kind!=='map-focus'||!valid(value.state))return false;
-    cancelNodeZoom();
-    state={syncFocus:value.state.syncFocus,pinnedId:value.state.pinnedId};
-    updateFit();
-    write('moa:map:focusState',state);present();scheduleSync();return true;
-  }
-  function commit(change){
-    if(!seedHistory.enabled||!seedHistory.settleSeedDraft())return false;
-    const capture=()=>({before:tag(state),after:tag(change({...state}))});
-    return outline.commitHostHistory({...capture(),capture});
-  }
-  function request({nodeId,action}){
-    if(!Number.isInteger(nodeId)||!contains(outline.getSnapshot({titleLines:true}),nodeId))return;
-    if(action==='pin')commit(current=>({...current,pinnedId:nodeId}));
-    else if(action==='unpin'&&nodeId===state.pinnedId)commit(current=>({...current,pinnedId:null}));
-  }
+  function initialize(){persist();refresh();}
+  listen(window,'pagehide',()=>{if(outline)persistTopics();});
+  function restored(){refresh();return true;}
+  function updateOutlineFocus(){refresh();scheduleSync();}
   function topAction(){
-    if(state.pinnedId!==null)commit(()=>({syncFocus:false,pinnedId:null}));
-    else apply(tag({syncFocus:!state.syncFocus,pinnedId:null}));
+    if(!outline?.prepareWorkspaceChange())return;
+    state.syncFocus=!state.syncFocus;persist();refresh();scheduleSync();
   }
-  function reconcile(snapshot){
-    return state.pinnedId!==null&&!contains(snapshot,state.pinnedId)?{before:tag(state),after:tag({syncFocus:false,pinnedId:null})}:null;
+  function closePicker(restore){dialog.close();pickerSubject=null;if(restore)focusQuietly(picker);}
+  const manager=$('subject-manager'),subjectList=$('subject-list'),creator=$('subject-create'),nameInput=$('subject-name'),confirmation=$('workspace-confirm');
+  let confirmAction=null;
+  // Automatic focus preserves dialog containment without painting a keyboard ring.
+  // Actual keyboard navigation restores the normal visible focus indicator.
+  function focusQuietly(target){target.setAttribute('data-quiet-focus','');target.focus({preventScroll:true});}
+  listen(document,'keydown',event=>{
+    if(event.isComposing||!['Tab','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter',' '].includes(event.key))return;
+    for(const root of [subjectControls,manager,creator,confirmation,dialog])for(const target of root.querySelectorAll('[data-quiet-focus]'))target.removeAttribute('data-quiet-focus');
+  });
+  const composingDialogs=new Set();
+  function showConfirmation(title,message,label,action){
+    $('confirm-title').textContent=title;$('confirm-message').textContent=message;$('confirm-accept').textContent=label;
+    confirmAction=action;confirmation.showModal();focusQuietly(confirmation.querySelector('[data-cancel]'));
   }
-  function initialize(snapshot,available){
-    const transition=!available&&state.pinnedId!==null?{after:tag({syncFocus:false,pinnedId:null})}:reconcile(snapshot);
-    outlineFocusId=snapshot.zoomId;
-    const initial=transition?.after.state??state;
-    mapFocusId=effectiveMapFocus(initial.syncFocus,initial.pinnedId,outlineFocusId);
-    if(transition)apply(transition.after);else {write('moa:map:focusState',state);present();}
+  function confirmClear({id,label}){
+    showConfirmation('Clear All','Clear all contents of “'+label+'”, including hidden topics? Other subjects are kept. You can Undo this.','Clear All',()=>outline.clearSubject(id));
   }
-  // One optional fit intent; projection delivery and viewport completion share this owner.
+  // Dialogs share cancellation and composition protection; each form owns its commit.
+  for(const modal of [manager,creator,confirmation]){
+    listen(modal,'compositionstart',()=>composingDialogs.add(modal));
+    listen(modal,'compositionend',event=>{
+      composingDialogs.delete(modal);
+      if(modal===manager&&event.target.dataset.pendingSubjectCommit){delete event.target.dataset.pendingSubjectCommit;commitSubjectName(event.target.closest('[data-subject-id]'));}
+    });
+    listen(modal,'close',()=>{
+      composingDialogs.delete(modal);
+      const active=document.activeElement;
+      if(active?.matches('button')&&(subjectControls.contains(active)||manager.contains(active)))focusQuietly(active);
+    });
+    listen(modal,'click',event=>{if(event.target.matches('[data-cancel]'))modal.close();});
+    listen(modal,'keydown',event=>{
+      if(event.key!=='Enter')return;
+      if(event.isComposing||event.keyCode===229||composingDialogs.has(modal)){event.preventDefault();return;}
+      if(!event.target.matches('input:not([type=checkbox]):not([type=radio])'))return;
+      event.preventDefault();
+      if(modal===manager){if(commitSubjectName(event.target.closest('[data-subject-id]')))event.target.blur();return;}
+      const form=modal.querySelector('form'),submit=form.querySelector('[value="apply"],button[type="submit"]');
+      if(submit)form.requestSubmit(submit);
+    });
+  }
+  listen(confirmation,'close',()=>{confirmAction=null;});
+  listen(confirmation.querySelector('form'),'submit',event=>{
+    event.preventDefault();if(composingDialogs.has(confirmation))return;const action=confirmAction;confirmation.close();
+    if(action){action();refresh();scheduleSync();}
+  });
+  function reconcileSubjects(){
+    const current=outline.getWorkspace(),ids=new Set(current.subjects.map(subject=>String(subject.id)));
+    for(const row of [...subjectList.children])if(!ids.has(row.dataset.subjectId))row.remove();
+    for(const subject of current.subjects){
+      let row=[...subjectList.children].find(row=>Number(row.dataset.subjectId)===subject.id);
+      if(!row){
+        row=document.createElement('div');row.className='subject-management-row';row.dataset.subjectId=subject.id;
+        const target=document.createElement('label');target.className='subject-radio-target';
+        const radio=document.createElement('input');radio.type='radio';radio.name='current-subject';radio.value=subject.id;target.append(radio);
+        const input=document.createElement('input');input.type='text';input.setAttribute('aria-label','Subject name');
+        const remove=document.createElement('button');remove.type='button';remove.dataset.subjectAction='delete';remove.textContent='Delete';
+        const error=document.createElement('span');error.className='dialog-error';error.id='subject-error-'+subject.id;error.setAttribute('role','alert');input.setAttribute('aria-describedby',error.id);
+        row.append(target,input,remove,error);subjectList.append(row);
+      }
+      const input=row.querySelector('input[type=text]'),radio=row.querySelector('input[type=radio]');
+      if(input.dataset.saved===undefined||(input.value===input.dataset.saved&&document.activeElement!==input))input.value=subject.label;
+      input.dataset.saved=subject.label;radio.checked=current.subjectId===subject.id;radio.setAttribute('aria-label','Select '+subject.label);
+      row.querySelector('button').setAttribute('aria-label','Delete '+subject.label);
+    }
+  }
+  function subjectNameKey(value){return value.trim().normalize('NFC').toLowerCase();}
+  function subjectNameError(value,id=null){
+    const name=value.trim(),subjects=outline.getWorkspace().subjects;
+    if(!name)return 'Enter a subject name.';
+    // Existing duplicate labels remain valid when unchanged, including after Undo.
+    if(id!==null&&subjects.some(subject=>subject.id===id&&subject.label===name))return '';
+    const key=subjectNameKey(name);
+    return subjects.some(subject=>subject.id!==id&&subjectNameKey(subject.label)===key)?'A subject with this name already exists.':'';
+  }
+  function commitSubjectName(row){
+    if(!row)return true;
+    const input=row.querySelector('input[type=text]'),error=row.querySelector('.dialog-error');
+    if(composingDialogs.has(manager)){input.dataset.pendingSubjectCommit='true';return false;}
+    const value=input.value.trim();
+    let message=subjectNameError(value,Number(row.dataset.subjectId));
+    const subject=outline.getWorkspace().subjects.find(subject=>subject.id===Number(row.dataset.subjectId));
+    if(!subject)message='This subject is no longer available.';
+    if(!message&&value!==subject.label&&!outline.renameSubjects([{id:subject.id,text:value}]))message='Could not update this subject. Please try again.';
+    error.textContent=message;input.setAttribute('aria-invalid',String(!!message));
+    if(message)return false;
+    input.value=value;input.dataset.saved=value;refresh();scheduleSync();return true;
+  }
+  function commitSubjectNames(){
+    for(const row of subjectList.children)if(!commitSubjectName(row))return false;
+    return true;
+  }
+  function closeSubjectManager(){
+    if(!commitSubjectNames())return;
+    manager.close();focusQuietly(subjectButton);
+  }
+  function openSubjectManager(){
+    if(manager.open)return;
+    subjectList.replaceChildren();reconcileSubjects();
+    manager.showModal();focusQuietly($('subject-manager-title'));
+  }
+  listen(manager,'cancel',event=>{event.preventDefault();closeSubjectManager();});
+  listen(manager.querySelector('form'),'submit',event=>{event.preventDefault();closeSubjectManager();});
+  listen(subjectList,'focusin',event=>{
+    const input=event.target;
+    if(input.matches('input[type=text]')&&input.value===input.dataset.saved&&/^subject [1-9]\d*$/.test(subjectNameKey(input.value))){
+      input.dataset.selectDefault='true';input.select();
+    }
+  });
+  // Repeat selection only for the initial activation click, which can place a caret after focus.
+  listen(subjectList,'pointerdown',event=>{if(event.target===document.activeElement)delete event.target.dataset.selectDefault;});
+  listen(subjectList,'click',event=>{if(event.target.dataset.selectDefault){event.target.select();delete event.target.dataset.selectDefault;}});
+  for(const type of ['input','keydown','compositionstart'])listen(subjectList,type,event=>{delete event.target.dataset.selectDefault;});
+  listen(subjectList,'focusout',event=>{
+    delete event.target.dataset.selectDefault;
+    if(event.target.matches('input[type=text]'))commitSubjectName(event.target.closest('[data-subject-id]'));
+  });
+  listen(subjectList,'change',event=>{
+    if(!event.target.matches('input[type=radio]'))return;
+    if(!commitSubjectNames()){reconcileSubjects();return;}
+    const id=Number(event.target.value),current=outline.getWorkspace().subjectId;
+    if(id!==current&&!outline.navigateTo(id,{clearSearch:true})){
+      event.target.closest('[data-subject-id]').querySelector('.dialog-error').textContent='Could not select this subject. Please try again.';
+    }
+    refresh();scheduleSync();
+  });
+  listen(subjectList,'click',event=>{
+    const button=event.target.closest('[data-subject-action]'),row=button?.closest('[data-subject-id]');if(!row)return;
+    if(!commitSubjectNames())return;
+    const id=Number(row.dataset.subjectId),subject=outline.getWorkspace().subjects.find(subject=>subject.id===id);
+    if(!subject){reconcileSubjects();return;}
+    showConfirmation('Delete Subject','Delete “'+subject.label+'” and all its contents? You can Undo this.','Delete',()=>{
+      if(outline.deleteSubject(id)){
+        // Last-subject replacement is not an unsaved draft; refresh only when no rows remain.
+        reconcileSubjects();focusQuietly($('subject-add'));
+      }else row.querySelector('.dialog-error').textContent='Could not delete this subject. Please try again.';
+    });
+  });
+  listen(creator.querySelector('form'),'submit',event=>{
+    event.preventDefault();if(composingDialogs.has(creator))return;
+    const error=subjectNameError(nameInput.value);creator.querySelector('.dialog-error').textContent=error;nameInput.setAttribute('aria-invalid',String(!!error));if(error)return;
+    if(outline.createSubject(nameInput.value)){creator.close();refresh();scheduleSync();focusQuietly($('subject-add'));}else creator.querySelector('.dialog-error').textContent='Could not create this subject. Please try again.';
+  });
+  listen(creator,'close',()=>{if(manager.open)focusQuietly($('subject-add'));});
+  listen($('subject-add'),'click',()=>{
+    if(!commitSubjectNames())return;
+    const labels=new Set(outline.getWorkspace().subjects.map(subject=>subjectNameKey(subject.label)));let n=1;while(labels.has(subjectNameKey('Subject '+n)))n++;
+    nameInput.value='Subject '+n;nameInput.setAttribute('aria-invalid','false');creator.querySelector('.dialog-error').textContent='';creator.showModal();nameInput.focus();nameInput.select();
+  });
+  listen(subjectButton,'click',openSubjectManager);
+
+  const lectureApply=$('lecture-apply');
+  function syncLectureApply(){lectureApply.disabled=!list.querySelector('input:checked');}
+  listen(list,'change',syncLectureApply);
+  listen(picker,'click',()=>{
+    refresh();const subject=descriptor.subjects.find(node=>node.id===descriptor.subjectId);
+    if(!subject)return;
+    pickerSubject=subject.id;$('lecture-title').textContent='Focus Topics: '+subject.label;
+    $('lecture-error').textContent='';
+    const view=descriptor.topicViews.find(view=>view.subjectId===subject.id);
+    list.replaceChildren();
+    for(const lecture of subject.lectures){
+      const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span');
+      input.type='checkbox';input.value=lecture.id;input.checked=topicSelected(view,lecture.id);
+      text.textContent=lecture.label;label.append(input,text);list.append(label);
+    }
+    if(!subject.lectures.length){const empty=document.createElement('p');empty.textContent='No topics yet. Add a node in '+subject.label+'.';list.append(empty);}
+    syncLectureApply();
+    dialog.showModal();focusQuietly($('lecture-title'));
+  });
+  listen(dialog,'click',event=>{
+    const action=event.target.dataset.lectures;
+    if(action){list.querySelectorAll('input').forEach(input=>input.checked=action==='all');syncLectureApply();}
+    if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)closePicker(false);}
+  });
+  listen(dialog,'cancel',event=>{event.preventDefault();closePicker(true);});
+  listen(dialog.querySelector('form'),'submit',event=>{
+    event.preventDefault();
+    if(event.submitter?.value==='apply'){
+      const current=outline.getWorkspace(),subject=current.subjects.find(node=>node.id===pickerSubject);
+      if(!subject||current.subjectId!==pickerSubject){closePicker(false);return;}
+      const valid=new Set(subject.lectures.map(node=>node.id));
+      const ids=[...list.querySelectorAll('input:checked')].map(input=>Number(input.value)).filter(id=>valid.has(id));
+      if(!outline.setTopicFocus(subject.id,ids)){ $('lecture-error').textContent='Could not focus these topics. Please try again.';return; }
+      state.syncFocus=true;persist();refresh();scheduleSync();
+    }
+    closePicker(event.submitter?.matches(':focus-visible')??false);
+  });
+  // One fit intent uses the existing projection/viewport completion lifecycle.
   function acknowledge(expected,signature){if(fitIntent&&generation===expected)fitIntent.projection=signature;}
   function updateFit(){
-    const next=effectiveMapFocus(state.syncFocus,state.pinnedId,outlineFocusId);
-    if(next===mapFocusId)return;
-    cancelNodeZoom();
-    mapFocusId=next;
-    generation++;
+    const current=outline.getWorkspace();
+    const key=JSON.stringify([current.subjectId,state.syncFocus?[current.zoomId,current.topicViews]:null]);
+    if(key===scopeKey)return;
+    scopeKey=key;cancelNodeZoom();clearPreparedPdf();generation++;scopeRevision++;
     fitIntent={projection:null,dispatch:null};
-  }
-  function updateOutlineFocus({zoomId}){
-    outlineFocusId=zoomId;
-    updateFit();
-    scheduleSync();
   }
   function cancelFit(){generation++;fitIntent=null;}
   function suspendFit(){if(fitIntent)fitIntent.dispatch=null;}
+  function dispose(){cancelFit();for(const modal of [manager,creator,confirmation])if(modal.open)modal.close();if(dialog.open)closePicker(false);removers.splice(0).forEach(remove=>remove());subjectButton.disabled=picker.disabled=true;}
   function flushFit(){
     const intent=fitIntent,currentMap=map;
     if(!intent||intent.dispatch)return;
@@ -486,13 +753,12 @@ function createMapFocusController(){
       if(result&&typeof result.then==='function')Promise.resolve(result).then(completed).catch(failed);else completed();
     }catch(error){failed(error);}
   }
-  return{apply,request,topAction,reconcile,initialize,acknowledge,updateOutlineFocus,cancelFit,suspendFit,flushFit,get generation(){return generation;},get value(){return value();}};
+  return{initialTopicViews,legacyTopicExclusions:saved.excluded,initialize,restored,confirmClear,topAction,acknowledge,updateOutlineFocus,cancelFit,suspendFit,flushFit,dispose,get generation(){return generation;},get scopeRevision(){return scopeRevision;},get value(){return {...state};}};
 }
 const mapFocus=createMapFocusController();
-function composeHistoryHost(module){
+function composeHistoryHost(){
   const seed=seedHistory.makeHost();
-  return{...seed,apply:value=>value?.kind==='map-focus'?mapFocus.apply(value):seed.apply(value),
-    ...(module.capabilities.includes('outline-focus-history-v1')?{reconcileFocus:mapFocus.reconcile}:{})};
+  return{...seed,restored:mapFocus.restored};
 }
 function persistSettings(value) {
   if(!value)return;
@@ -571,7 +837,7 @@ function presentationTransport(values){
   return undefined;
 }
 function readProjection(){
-  return projectOutline(outline.getSnapshot({titleLines:true, focusExpansion}),syncCollapse,mapFocus.value.syncFocus,mapFocus.value.pinnedId,supports('node-presentation-v3','setText')||supports('node-presentation-v2','setText')||supports('node-presentation-v1','setText'),sharedFocusCollapse);
+  return projectOutline(outline.getSnapshot({titleLines:true, focusExpansion, subjectOnly:true}),syncCollapse,mapFocus.value.syncFocus,supports('node-presentation-v3','setText')||supports('node-presentation-v2','setText')||supports('node-presentation-v1','setText'),sharedFocusCollapse);
 }
 function flushSync(revealing=false, requestedProjection) {
   flushSearch(revealing);
@@ -710,9 +976,7 @@ function requestNodeZoom({nodeId}){
 }
 function syncButtons() {
   $('sync-collapse').setAttribute('aria-pressed',String(syncCollapse));
-  const focus=mapFocus.value,pinned=focus.pinnedId!==null,button=$('sync-focus');
-  button.setAttribute('aria-pressed',String(pinned||focus.syncFocus));button.setAttribute('aria-label',pinned?'Pin Focus':'Sync focus');
-  button.querySelector('.long-label').textContent=pinned?'Pin Focus':'Sync focus';button.querySelector('.short-label').textContent=pinned?'Pin':'Focus';
+  $('sync-focus').setAttribute('aria-pressed',String(mapFocus.value.syncFocus));
 }
 function clampWidth(value) {return Math.max(O,Math.min(W-M,value));}
 function defaultWidth() {return clampWidth(W*DEFAULT_FRACTION);}
@@ -1152,11 +1416,12 @@ function clearPreparedPdf(){
   savePdf.removeAttribute('href');savePdf.removeAttribute('download');openPdf.removeAttribute('href');
   URL.revokeObjectURL(url);
 }
-function showPreparedPdf(file){
+function showPreparedPdf(file,autoDownload=false){
   const url=URL.createObjectURL(file);
-  preparedPdf={file,url,tryShare:true};
+  preparedPdf={file,url,tryShare:!autoDownload};
   savePdf.href=url;savePdf.download=file.name;openPdf.href=url;
-  pdfReady.hidden=false;
+  pdfReady.hidden=autoDownload;
+  if(autoDownload)savePdf.click();
 }
 savePdf.addEventListener('click',async event=>{
   // The anchor is also a native download on origins without file sharing.
@@ -1175,7 +1440,7 @@ savePdf.addEventListener('click',async event=>{
   }
 });
 $('download-pdf').addEventListener('click',async event=>{
-  const button=event.currentTarget,instance=map;
+  const button=event.currentTarget,instance=map,scopeRevision=mapFocus.scopeRevision;
   if(button.disabled||!supports('pdf-export','exportPDF'))return;
   button.disabled=true;
   try{
@@ -1185,9 +1450,9 @@ $('download-pdf').addEventListener('click',async event=>{
     const sync=flushSync();
     const ready=sync&&typeof sync.then==='function'?await sync:sync;
     if(!ready||map!==instance)return;
-    if(appleMobilePdf&&supports('pdf-prepare-v1','exportPDF')){
+    if(supports('pdf-prepare-v1','exportPDF')){
       const file=await instance.exportPDF({onWarning:showAppNotice,prepareOnly:true});
-      if(file&&map===instance)showPreparedPdf(file);
+      if(file&&map===instance&&scopeRevision===mapFocus.scopeRevision)showPreparedPdf(file,!appleMobilePdf);
     }else if(supports('pdf-photo-export-v1','exportPDF'))await instance.exportPDF({onWarning:showAppNotice});
     else await instance.exportPDF();
     if(map===instance)refreshSettings();
@@ -1267,9 +1532,11 @@ async function start() {
     const wantsHeader=wantsPaneControls&&module.capabilities.includes('header-content');
     headerContent.hidden=!wantsHeader;
     const wantsHistory=module.capabilities.includes('host-history');
-    const historyOptions=wantsHistory?{historyHost:composeHistoryHost(module)}:{};
+    const historyOptions=wantsHistory?{historyHost:composeHistoryHost()}:{};
     const toastOptions=module.capabilities.includes('toast-v1')?{toastHost:document.body}:{};
-    const paneOptions=wantsPaneControls?{paneControls:true,...(wantsHeader?{headerContent}:{})}:{};
+    if(!module.capabilities.includes('subject-workspace-v2')||!module.capabilities.includes('subject-management-v2'))throw new Error('Reload the matching subject workspace app files.');
+    if(!module.capabilities.includes('topic-focus-v1'))throw new Error('Reload the matching Focus Topics app files.');
+    const paneOptions={subjectWorkspace:true,topicViews:mapFocus.initialTopicViews,legacyTopicExclusions:mapFocus.legacyTopicExclusions,...(wantsPaneControls?{paneControls:true,...(wantsHeader?{headerContent}:{})}:{})};
     outline=module.mount(outlineHost,{...toastOptions,...historyOptions,...paneOptions});
     if(wantsPaneControls&&outline&&typeof outline.setPaneMode!=='function'&&typeof outline.destroy==='function'){
       outline.destroy();headerContent.hidden=true;workspace.append(headerContent);outline=module.mount(outlineHost,{...toastOptions,...historyOptions});
@@ -1281,12 +1548,10 @@ async function start() {
       outline=module.mount(outlineHost,{...toastOptions,...paneOptions});
     }
     if(seedHistory.enabled)$('color-seed').value=seedHistory.display;
-    const destroy=outline.destroy;outline.destroy=()=>{cancelNodeZoom();numericHolds.splice(0).forEach(b=>b.dispose());numericFields.clear();seedHistory.dispose();destroy();};
-    const hasPin=module.capabilities.includes('pin-focus-menu-v1')&&module.capabilities.includes('outline-focus-history-v1')&&seedHistory.enabled&&typeof outline.setPinnedFocus==='function';
-    if(hasPin)outline.on('pinFocus',mapFocus.request);
-    mapFocus.initialize(outline.getSnapshot({titleLines:true}),hasPin);
-    ['change','toggle'].forEach(event=>outline.on(event,scheduleSync));
-    outline.on('zoom',mapFocus.updateOutlineFocus);
+    const destroy=outline.destroy;outline.destroy=()=>{mapFocus.dispose();cancelNodeZoom();numericHolds.splice(0).forEach(b=>b.dispose());numericFields.clear();seedHistory.dispose();destroy();};
+    mapFocus.initialize();
+    ['change','toggle','zoom','topicFocus'].forEach(event=>outline.on(event,mapFocus.updateOutlineFocus));
+    outline.on('clearSubject',mapFocus.confirmClear);
     if(focusExpansion)outline.on('focusExpansion',scheduleSync);
     if(module.capabilities.includes('expansion-level-event-v1'))outline.on('expansionLevel',()=>setSyncCollapse(true));
     if(module.capabilities.includes('search-query-v1')&&typeof outline.getSearchQuery==='function'){
