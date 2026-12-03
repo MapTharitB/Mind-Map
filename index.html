@@ -356,9 +356,10 @@ function read(key, fallback, valid) {
   try {const raw=localStorage.getItem(key);if(raw===null)return fallback;const value=JSON.parse(raw);return valid(value)?value:fallback;} catch (_) {return fallback;}
 }
 function write(key, value) {
-  try {localStorage.setItem(key,JSON.stringify(value));} catch (_) {
+  try {localStorage.setItem(key,JSON.stringify(value));return true;} catch (_) {
     if(outline && window.Outliner.capabilities.includes('storage-feedback') && typeof outline.reportSaveFailure==='function')outline.reportSaveFailure();
     else report('Storage','Settings could not be saved. Editing remains available in memory.');
+    return false;
   }
 }
 const bool=v=>typeof v==='boolean', positive=v=>Number.isFinite(v)&&v>0;
@@ -503,12 +504,16 @@ function createMapFocusController(){
   const state={syncFocus:saved.syncFocus};
   const validTopics=value=>Array.isArray(value)&&value.every(view=>view&&Number.isSafeInteger(view.subjectId)&&typeof view.active==='boolean'&&Array.isArray(view.ids)&&view.ids.every(Number.isSafeInteger));
   const initialTopicViews=read('moa:workspace:topics',null,value=>value===null||validTopics(value));
-  let descriptor=null,generation=0,fitIntent=null,scopeKey=null,pickerSubject=null;
+  let descriptor=null,generation=0,fitIntent=null,scopeKey=null,pickerSubject=null,lastPersistedTopicsJson=null;
   const subjectButton=$('subject-button'),subjectPrefix=subjectButton.querySelector('.subject-prefix'),subjectValue=subjectButton.querySelector('.subject-value'),picker=$('lecture-picker'),dialog=$('lecture-dialog'),list=$('lecture-list');
   const removers=[];
   function listen(target,type,handler){target.addEventListener(type,handler);removers.push(()=>target.removeEventListener(type,handler));}
   function persist(){write('moa:workspace:view',{syncFocus:state.syncFocus,excluded:saved.excluded});}
-  function persistTopics(){write('moa:workspace:topics',outline.getWorkspace().topicViews);}
+  function persistTopics(current=outline.getWorkspace()){
+    const json=JSON.stringify(current.topicViews);
+    if(json===lastPersistedTopicsJson)return;
+    if(write('moa:workspace:topics',current.topicViews))lastPersistedTopicsJson=json;
+  }
   const topicSelected=(view,id)=>!view||view.ids.includes(id);
   function refresh(){
     if(!outline)return;
@@ -522,12 +527,12 @@ function createMapFocusController(){
     const view=subject&&descriptor.topicViews.find(view=>view.subjectId===subject.id);
     const selected=subject?subject.lectures.filter(node=>topicSelected(view,node.id)).length:0;
     picker.textContent=subject?'Focus Topics: '+selected+' of '+subject.lectures.length:'Focus Topics';
-    persistTopics();
+    persistTopics(descriptor);
     measureBrand();
 
     picker.title='Choose topics to work on in the Outliner and Mind Map.';
     if(dialog.open&&pickerSubject!==descriptor.subjectId)closePicker(false);
-    syncButtons();updateFit();
+    syncButtons();updateFit(descriptor);
   }
   function initialize(){persist();refresh();}
   listen(window,'pagehide',()=>{if(outline)persistTopics();});
@@ -734,8 +739,7 @@ function createMapFocusController(){
   });
   // One fit intent uses the existing projection/viewport completion lifecycle.
   function acknowledge(expected,signature){if(fitIntent&&generation===expected)fitIntent.projection=signature;}
-  function updateFit(){
-    const current=outline.getWorkspace();
+  function updateFit(current=outline.getWorkspace()){
     const key=JSON.stringify([current.subjectId,state.syncFocus?[current.zoomId,current.topicViews]:null]);
     if(key===scopeKey)return;
     scopeKey=key;cancelNodeZoom();generation++;
@@ -841,6 +845,69 @@ function presentationTransport(values){
   if(supports('node-presentation-v1','setText'))return values.map(p=>({...p,mapSize:Math.round(Math.max(.1,Math.min(10,p.mapSize))*100)/100}));
   return undefined;
 }
+function sameArray(a,b){
+  if(a===b)return true;
+  if(!a||!b||a.length!==b.length)return false;
+  for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;
+  return true;
+}
+function samePhotos(a,b){
+  if(a===b)return true;
+  if(!a||!b||a.length!==b.length)return false;
+  for(let i=0;i<a.length;i++){
+    const pa=a[i],pb=b[i];
+    if(pa===pb)continue;
+    if(!pa||!pb||pa.id!==pb.id||pa.width!==pb.width||pa.height!==pb.height)return false;
+  }
+  return true;
+}
+function samePresentation(a,b){
+  if(a===b)return true;
+  if(!a||!b||a.length!==b.length)return false;
+  for(let i=0;i<a.length;i++){
+    const pa=a[i],pb=b[i];
+    if(pa===pb)continue;
+    if(!pa||!pb||pa.mapSize!==pb.mapSize||pa.kind!==pb.kind||pa.childrenInRow!==pb.childrenInRow||!samePhotos(pa.photos,pb.photos))return false;
+  }
+  return true;
+}
+function sameStats(a,b){
+  if(a===b)return true;
+  if(!a||!b)return false;
+  return a.maxDepth===b.maxDepth&&a.maxSiblings===b.maxSiblings&&a.rootCount===b.rootCount&&a.maxFirstLevel===b.maxFirstLevel;
+}
+function sameProjection(a,b){
+  if(a===b)return true;
+  if(!a||!b)return false;
+  return a.text===b.text&&sameArray(a.nodeIds,b.nodeIds)&&sameArray(a.placeholderNodes,b.placeholderNodes)&&sameArray(a.nodeTexts,b.nodeTexts)&&sameStats(a.outlineStats,b.outlineStats)&&samePresentation(a.nodePresentation,b.nodePresentation)&&sameArray(a.nodeHasChildren,b.nodeHasChildren)&&sameArray(a.nodeTitleLines,b.nodeTitleLines);
+}
+function snapshotPhotos(photos){
+  if(!photos)return undefined;
+  const copy=new Array(photos.length);
+  for(let i=0;i<photos.length;i++){const p=photos[i];copy[i]=Object.freeze({id:p.id,width:p.width,height:p.height});}
+  return Object.freeze(copy);
+}
+function snapshotPresentation(values){
+  if(!values)return undefined;
+  const copy=new Array(values.length);
+  for(let i=0;i<values.length;i++){
+    const p=values[i],photos=snapshotPhotos(p.photos);
+    copy[i]=Object.freeze({mapSize:p.mapSize,kind:p.kind,...(p.childrenInRow!==undefined?{childrenInRow:p.childrenInRow}:{}),...(photos!==undefined?{photos}:{})});
+  }
+  return Object.freeze(copy);
+}
+function freezeProjection(record){
+  return Object.freeze({
+    text:record.text,
+    nodeIds:record.nodeIds?Object.freeze(record.nodeIds.slice()):undefined,
+    placeholderNodes:Object.freeze(record.placeholderNodes.slice()),
+    nodeTexts:record.nodeTexts?Object.freeze(record.nodeTexts.slice()):undefined,
+    outlineStats:record.outlineStats?Object.freeze({...record.outlineStats}):undefined,
+    nodePresentation:snapshotPresentation(record.nodePresentation),
+    nodeHasChildren:record.nodeHasChildren?Object.freeze(record.nodeHasChildren.slice()):undefined,
+    nodeTitleLines:record.nodeTitleLines?Object.freeze(record.nodeTitleLines.slice()):undefined
+  });
+}
 function readProjection(){
   return projectOutline(outline.getSnapshot({titleLines:true, focusExpansion, subjectOnly:true}),syncCollapse,mapFocus.value.syncFocus,supports('node-presentation-v3','setText')||supports('node-presentation-v2','setText')||supports('node-presentation-v1','setText'),sharedFocusCollapse);
 }
@@ -869,7 +936,8 @@ function flushSync(revealing=false, requestedProjection) {
     const nodePresentation=presentationTransport(projection.nodePresentation);
     const nodeHasChildren=supports('branch-layout-v2','setText')?projection.nodeHasChildren:undefined;
     const nodeIds=supports('outline-reveal-v1','setText')?projection.nodeIds:undefined;
-    const signature=JSON.stringify([text,nodeIds,placeholderNodes,nodeTexts,outlineStats,nodePresentation,nodeHasChildren,nodeTitleLines]);
+    const nextProjection={text,nodeIds,placeholderNodes,nodeTexts,outlineStats,nodePresentation,nodeHasChildren,nodeTitleLines};
+    const signature=sameProjection(nextProjection,lastProjection)?lastProjection:freezeProjection(nextProjection);
     const completed=()=>{
       if(!current())return false;
       dirty=false;mapFocus.acknowledge(focusGeneration,signature);mapFocus.flushFit();acceptNodeZoom(projection.nodeIds);
@@ -1023,40 +1091,75 @@ function canvasInteraction(value){
   dismissTimer=setTimeout(()=>{dismissTimer=null;if(generation===dismissGeneration&&!document.hidden&&mapVisible()&&!$('map-options').hidden)closeOptions();},value.input==='mouse'?500:300);
 }
 function closeOptions() {for(const field of numericFields.values())if(field.dirty)field.settle();numericHolds.forEach(binding=>binding.finish?.());cancelDismissal();$('map-options').hidden=true;$('map-more').setAttribute('aria-expanded','false');updateControlPlacement();}
-function eligibleTarget(node,edge){
-  const r=node.getBoundingClientRect(),base=workspace.getBoundingClientRect();
+function applyTargetEligibility(node,r,base,edge,active=document.activeElement){
   const full=r.width>0&&r.height>0&&r.left>=base.left+edge-.01&&r.right<=base.right+.01&&r.top>=base.top-.01&&r.bottom<=base.bottom+.01;
   node.inert=!full;node.style.pointerEvents=full?'':'none';
-  if(!full&&node.contains(document.activeElement))document.activeElement.blur();
+  if(!full&&node.contains(active))active.blur();
   return full;
 }
-function updateControlPlacement() {
+function eligibleTarget(node,edge){
+  return applyTargetEligibility(node,node.getBoundingClientRect(),workspace.getBoundingClientRect(),edge);
+}
+function updateControlPlacement(geom) {
   if(W<=0||H<=0)return;
-  const panel=$('map-options'),host=$('map-host'),edge=Math.max(0,Math.min(W,displayedGeometry().width+displayedGeometry().left));
-  const legal=Math.min(edge,Math.max(0,W-M));
-  const base=workspace.getBoundingClientRect(),vv=window.visualViewport;
+  const panel=$('map-options'),host=$('map-host'),controls=document.querySelector('.map-controls');
+  let base=workspace.getBoundingClientRect();
+  const g=geom&&typeof geom.width==='number'&&typeof geom.left==='number'?geom:{width:outlineHost.getBoundingClientRect().width,left:outlineHost.getBoundingClientRect().left-base.left};
+  const edge=Math.max(0,Math.min(W,g.width+g.left)),legal=Math.min(edge,Math.max(0,W-M));
+  const vv=window.visualViewport;
   // Safari captures show page scrolling during keyboard/pinch pan: compare in DOM-rectangle coordinates.
   const visibleBottom=vv?(ipadSafariShell&&Number.isFinite(vv.pageTop)?vv.pageTop-window.scrollY+vv.height:vv.offsetTop+vv.height):window.innerHeight;
   const keyboard=Math.max(0,base.bottom-visibleBottom);
   const bottomClearance=ipadSafariShell?'max(14px,calc(env(safe-area-inset-bottom,0px) - 5px))':'calc(14px + env(safe-area-inset-bottom,0px))';
-  const controls=document.querySelector('.map-controls'),short=H-keyboard<116;
-  controls.classList.toggle('short-controls',short);
-  if(!short&&controls.scrollTop)controls.scrollTop=0;
-  const panelTop=Math.max(0,Math.min(66,H-keyboard-92));
-  panel.style.top=(panelTop+(short?base.top:0))+'px';
-  panel.style.maxHeight=Math.max(0,H-keyboard-panelTop-14)+'px';
+  const prevShort=controls.classList.contains('short-controls'),ctrlScrollTop=controls.scrollTop;
+  const short=H-keyboard<116,panelHidden=panel.hidden,panelTop=Math.max(0,Math.min(66,H-keyboard-92));
+  const layoutStable=panelHidden&&short===prevShort&&(short||!ctrlScrollTop);
+  let topTargets=null,panelTargets=null,panelRect=null,effScrollTop=short?ctrlScrollTop:0;
+  if(layoutStable){
+    topTargets=[];
+    for(const node of controls.querySelectorAll('button,input'))if(!panel.contains(node))topTargets.push([node,node.getBoundingClientRect()]);
+  }else{
+    if(short!==prevShort)controls.classList.toggle('short-controls',short);
+    if(!short&&ctrlScrollTop)controls.scrollTop=0;
+    panel.style.top=(panelTop+(short?base.top:0))+'px';
+    panel.style.maxHeight=Math.max(0,H-keyboard-panelTop-14)+'px';
+    base=workspace.getBoundingClientRect();
+    effScrollTop=short?controls.scrollTop:0;
+    topTargets=[];
+    for(const node of controls.querySelectorAll('button,input'))if(!panel.contains(node))topTargets.push([node,node.getBoundingClientRect()]);
+    if(!panelHidden){
+      panelRect=panel.getBoundingClientRect();panelTargets=[];
+      for(const node of panel.querySelectorAll('button,input'))panelTargets.push([node,node.getBoundingClientRect()]);
+    }
+  }
+  if(layoutStable){
+    panel.style.top=(panelTop+(short?base.top:0))+'px';
+    panel.style.maxHeight=Math.max(0,H-keyboard-panelTop-14)+'px';
+  }
   host.style.setProperty('--map-hud-left','max('+(legal+14)+'px,calc(14px + env(safe-area-inset-left,0px)))');
   host.style.setProperty('--map-hud-bottom','calc('+keyboard+'px + '+bottomClearance+')');
-  host.style.setProperty('--map-reset-top',short?(70-controls.scrollTop)+'px':'auto');
+  host.style.setProperty('--map-reset-top',short?(70-effScrollTop)+'px':'auto');
   host.style.setProperty('--map-reset-bottom',short?'auto':'calc('+keyboard+'px + '+bottomClearance+')');
   host.style.setProperty('--map-hud-max-width',Math.max(0,W-legal-14-16-112-12)+'px');
   controls.inert=covered;controls.style.visibility=covered?'hidden':'';
-  for(const node of controls.querySelectorAll('button,input'))eligibleTarget(node,edge);
-  if(!panel.hidden){
-    const r=panel.getBoundingClientRect();
+  let active=document.activeElement;
+  for(const [node,r] of topTargets){
+    applyTargetEligibility(node,r,base,edge,active);
+    active=document.activeElement;
+  }
+  if(panelHidden){
     for(const node of panel.querySelectorAll('button,input')){
-      const n=node.getBoundingClientRect();
-      if(n.top<r.top||n.bottom>r.bottom){node.inert=true;node.style.pointerEvents='none';if(node===document.activeElement)node.blur();}
+      node.inert=true;node.style.pointerEvents='none';
+      if(active&&node.contains(active)){active.blur();active=document.activeElement;}
+    }
+  }else{
+    for(const [node,r] of panelTargets){
+      applyTargetEligibility(node,r,base,edge,active);
+      active=document.activeElement;
+      if(r.top<panelRect.top||r.bottom>panelRect.bottom){
+        node.inert=true;node.style.pointerEvents='none';
+        if(node===active){node.blur();active=document.activeElement;}
+      }
     }
   }
   if(supports('chrome-occlusion','setChromeOcclusion'))mapCall('setChromeOcclusion',{left:edge,top:0,right:0,bottom:keyboard});
@@ -1144,12 +1247,13 @@ function interruptGeometry(){
   cancelAnimationFrame(widthFrame);widthFrame=null;
   ++geometryGeneration;geometryTarget=null;
   outlineHost.style.transition='none';divider.style.transition='none';
-  applyGeometry(current.width,current.left);
+  applyGeometry(current.width,current.left,current);
   onSettled?.();
   return current;
 }
-function applyGeometry(width,left){
-  const wasCovered=covered,before=displayedGeometry(),previousEdge=before.width+before.left;
+function applyGeometry(width,left,before){
+  const wasCovered=covered,liveFit=supports('live-viewport-fit','setViewportInsets');
+  const prev=liveFit?null:before??displayedGeometry(),previousEdge=prev?prev.width+prev.left:0;
   applyWidth(width);outlineHost.style.left=left+'px';
   const r=Math.max(0,Math.min(W,width+left));
   setDividerGeometry(r);
@@ -1158,7 +1262,7 @@ function applyGeometry(width,left){
   covered=r>=W||W<=0||H<=0;
   if(covered)mapFocus.suspendFit();
   $('map-host').inert=covered;
-  if(supports('live-viewport-fit','setViewportInsets')){
+  if(liveFit){
     if(covered){cancelAnimationFrame(syncFrame);syncFrame=null;clearTimeout(settingsTimer);settingsTimer=null;}
     else if(wasCovered)flushSync();
     commitViewport(covered?W:Math.min(r,Math.max(0,W-M)),0,true);
@@ -1168,7 +1272,7 @@ function applyGeometry(width,left){
   }else if(wasCovered){
     flushSync();if(viewportLeft>=W)commitViewport(Math.min(r,W-M),200);
   }else if(previousEdge<=W-M&&r>W-M){commitViewport(W-M,200);}
-  updateControlPlacement();
+  updateControlPlacement({width,left});
 }
 function clearDrag(){
   const previous=drag;drag=null;
@@ -1515,7 +1619,8 @@ async function start() {
     if(seedHistory.enabled)$('color-seed').value=seedHistory.display;
     const destroy=outline.destroy;outline.destroy=()=>{mapFocus.dispose();cancelNodeZoom();numericHolds.splice(0).forEach(b=>b.dispose());numericFields.clear();seedHistory.dispose();destroy();};
     mapFocus.initialize();
-    ['change','toggle','zoom','topicFocus'].forEach(event=>outline.on(event,mapFocus.updateOutlineFocus));
+    ['change','zoom','topicFocus'].forEach(event=>outline.on(event,mapFocus.updateOutlineFocus));
+    outline.on('toggle',scheduleSync);
     outline.on('clearSubject',mapFocus.confirmClear);
     if(focusExpansion)outline.on('focusExpansion',scheduleSync);
     if(module.capabilities.includes('expansion-level-event-v1'))outline.on('expansionLevel',()=>setSyncCollapse(true));

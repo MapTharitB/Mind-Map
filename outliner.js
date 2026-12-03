@@ -1093,6 +1093,19 @@ function ownsEvent(e, historyShortcut = false) {
   const a = document.activeElement, neutral = n => n === document.body || n === document.documentElement || n === null;
   return lastOwnedInteraction && (sel.size > 0 || (historyShortcut && historyShortcutOwned)) && neutral(e.target) && neutral(a) && !e.target?.isContentEditable;
 }
+function cleanDomTree(node) {
+  if (!node || node.nodeType !== 1) return;
+  [node, ...node.querySelectorAll('*')].forEach(e => {
+    (listeners.get(e) || []).forEach(([type, fn, options]) => e.removeEventListener(type, fn, options));
+    listeners.delete(e);
+    ['onclick', 'ondragstart', 'ondragend'].forEach(key => { e[key] = null; });
+    if (e._nodeEditor) {
+      if (e._nodeEditor.photos) e._nodeEditor.photos = null;
+      e._nodeEditor = null;
+    }
+    if (e._photoCaret) e._photoCaret = null;
+  });
+}
 function destroy() {
   if (destroyed) return;
   clearRevealHighlight();
@@ -1106,16 +1119,9 @@ function destroy() {
   if (resizeObserver) resizeObserver.disconnect();
   globalListeners.forEach(([target, type, fn, options]) => target.removeEventListener(type, fn, options));
   globalListeners.length = 0;
-  const clean = node => {
-    if (node.nodeType !== 1) return;
-    [node, ...node.querySelectorAll('*')].forEach(e => {
-      (listeners.get(e) || []).forEach(([type, fn, options]) => e.removeEventListener(type, fn, options));
-      listeners.delete(e);
-      ['onclick', 'ondragstart', 'ondragend'].forEach(key => { e[key] = null; });
-    });
-  };
   if (headerSlot) opts.headerContent.remove(); // Supplied content/listeners belong to the host.
-  ownedNodes.forEach(node => { clean(node); node.remove(); });
+  ownedNodes.forEach(node => { cleanDomTree(node); node.remove(); });
+  measuredHeights.clear(); latestRootJson = observedRootJson = publishedRootJson = null; publishedOpenMap = null;
   dropLine.remove(); style.remove(); container.classList.remove('ipad-safari', 'touch-moving', 'multi', 'pane-controls', 'pane-narrow', 'pane-small', 'integrated-header', 'pane-full');
   if (!hadHostClass) container.classList.remove('moa-outliner');
   subscribers.forEach(set => set.clear()); transientToggles.clear();
@@ -1125,7 +1131,8 @@ function destroy() {
 // Integration API only. Original persistence/history and editing decisions remain below.
 const subscribers = new Map(['change', 'toggle', 'zoom', 'paneAction', 'zoomToNode', 'search', 'expansionLevel', 'focusExpansion', 'clearSubject', 'topicFocus'].map(event => [event, new Set()]));
 let publicationReady = false, publicationQueued = false, changeTimer = null, revision = 0;
-let immediateSnapshot, observedTree, publishedTree;
+let publishedOpenMap = null, observedRootJson = null, publishedRootJson = null;
+let immediateZoomId = null, immediateTopicsJson = '[]', immediateFocusJson = '[]';
 const transientToggles = new Map();
 function getSnapshot(options = {}) {
   const subject = options.subjectOnly ? currentSubject() : null;
@@ -1203,14 +1210,24 @@ if (opts.paneControls) {
   }
   paneLayout();
 }
-function nodeStates(snapshot) {
-  const states = new Map(), stack = [...snapshot.tree].reverse();
-  while (stack.length) { const n = stack.pop(); states.set(n.id, n.open); for (let i = n.children.length - 1; i >= 0; i--) stack.push(n.children[i]); }
+function collectOpenStates(prevMap, changes) {
+  const states = new Map(), stack = [];
+  for (let i = root.children.length - 1; i >= 0; i--) stack.push(root.children[i]);
+  while (stack.length) {
+    const n = stack.pop();
+    if (n === phNode && phOwner && phOwner.children.length === 1 && phOwner.children[0] === n && !n.text && !n.children.length) continue;
+    states.set(n.id, n.open);
+    if (changes && prevMap && prevMap.has(n.id) && prevMap.get(n.id) !== n.open) changes.push({ id: n.id, open: n.open });
+    for (let i = n.children.length - 1; i >= 0; i--) stack.push(n.children[i]);
+  }
   return states;
 }
 function initializePublication() {
-  immediateSnapshot = getSnapshot({titleLines:true, focusExpansion:true});
-  observedTree = publishedTree = JSON.stringify(immediateSnapshot.tree);
+  publishedOpenMap = collectOpenStates(null, null);
+  observedRootJson = publishedRootJson = latestRootJson ?? (latestRootJson = serializeRoot());
+  immediateZoomId = zoom === root ? null : zoom.id;
+  immediateTopicsJson = JSON.stringify(snapshotTopicViews());
+  immediateFocusJson = JSON.stringify(snapshotFocusViews());
   publicationReady = true;
 }
 function observeToggle(n, before, open, transient) {
@@ -1225,27 +1242,32 @@ function schedulePublication() {
   queueMicrotask(() => {
     if (destroyed) return;
     publicationQueued = false;
-    const current = getSnapshot({titleLines:true, focusExpansion:true}), data = JSON.stringify(current.tree);
-    const before = nodeStates(immediateSnapshot), after = nodeStates(current), changes = [];
-    after.forEach((open, id) => { if (before.has(id) && before.get(id) !== open) changes.push({ id, open }); });
+    const data = latestRootJson ?? (latestRootJson = serializeRoot());
+    const changes = [], nextOpenMap = collectOpenStates(publishedOpenMap, changes);
+    publishedOpenMap = nextOpenMap;
     const transientChanges = [];
     transientToggles.forEach((v, id) => { if (v.before !== v.open) transientChanges.push({ id, open: v.open }); });
     transientToggles.clear();
-    const topicChanged = JSON.stringify(current.topicViews) !== JSON.stringify(immediateSnapshot.topicViews);
-    const zoomChanged = current.zoomId !== immediateSnapshot.zoomId;
-    const focusChanged = JSON.stringify(current.focusViews) !== JSON.stringify(immediateSnapshot.focusViews);
-    immediateSnapshot = current;
-    if (data !== observedTree) {
-      observedTree = data; clearTimeout(changeTimer); changeTimer = null;
-      if (data !== publishedTree) changeTimer = setTimeout(() => {
-        changeTimer = null; publishedTree = observedTree;
+    const nextTopicsJson = JSON.stringify(snapshotTopicViews());
+    const topicChanged = nextTopicsJson !== immediateTopicsJson;
+    immediateTopicsJson = nextTopicsJson;
+    const nextZoomId = zoom === root ? null : zoom.id;
+    const zoomChanged = nextZoomId !== immediateZoomId;
+    immediateZoomId = nextZoomId;
+    const nextFocusJson = JSON.stringify(snapshotFocusViews());
+    const focusChanged = nextFocusJson !== immediateFocusJson;
+    immediateFocusJson = nextFocusJson;
+    if (data !== observedRootJson) {
+      observedRootJson = data; clearTimeout(changeTimer); changeTimer = null;
+      if (data !== publishedRootJson) changeTimer = setTimeout(() => {
+        changeTimer = null; publishedRootJson = observedRootJson;
         emit('change', { revision: ++revision });
       }, 40);
     }
     if (changes.length) emit('toggle', { changes, transient: false });
     if (transientChanges.length) emit('toggle', { changes: transientChanges, transient: true });
     if (topicChanged) emit('topicFocus');
-    if (zoomChanged) emit('zoom', { zoomId: current.zoomId });
+    if (zoomChanged) emit('zoom', { zoomId: nextZoomId });
     else if (focusChanged) emit('focusExpansion');
   });
 }
@@ -1467,10 +1489,19 @@ function openPlaceholderOwner(node) {
   writeViewOpen(owner, true);
   if (clearSpacerKind(owner) && headBinding?.getNode() === owner) refreshNodeEditor(headBinding);
 }
-const snap = (includeFocus = true) => JSON.stringify({ root, zoom: zoom.id,
-  ...(workspaceVersion ? {workspaceVersion} : {}),
-  ...(includeFocus ? {topicViews:snapshotTopicViews()} : {}),
-  ...(includeFocus && focusVisits.length ? {focusViews:snapshotFocusViews()} : {}) }, (k, v) => k === 'children' && phNode && v.length === 1 && v[0] === phNode && !phNode.text ? [] : v);
+const placeholderReplacer = (k, v) => k === 'children' && phNode && v.length === 1 && v[0] === phNode && !phNode.text ? [] : v;
+let latestRootJson = null;
+const serializeRoot = () => JSON.stringify(root, placeholderReplacer);
+function assembleSnap(rootJson, includeFocus = true) {
+  let out = `{"root":${rootJson},"zoom":${JSON.stringify(zoom.id)}`;
+  if (workspaceVersion) out += `,"workspaceVersion":${JSON.stringify(workspaceVersion)}`;
+  if (includeFocus) {
+    out += `,"topicViews":${JSON.stringify(snapshotTopicViews())}`;
+    if (focusVisits.length) out += `,"focusViews":${JSON.stringify(snapshotFocusViews())}`;
+  }
+  return out + '}';
+}
+const snap = (includeFocus = true) => assembleSnap(serializeRoot(), includeFocus);
 // History snapshots include visit state. Optional row IDs belong to the history entry only.
 // Lossless internal history storage. Share unchanged JSON fragments, never mutable nodes.
 // Delimiter choice affects compression only: concatenation always restores exact bytes.
@@ -1499,7 +1530,11 @@ function compactHistoryEntry(entry) {
   return {parts};
 }
 function outlineHistoryIndex(i = hi) { while (i >= 0 && !outlineValue(hist[i])) i--; return i; }
-function historyRootEqual(a, b) { return !!b && JSON.stringify(JSON.parse(a).root) === JSON.stringify(JSON.parse(b).root); }
+function extractRootJson(snapStr) {
+  const idx = snapStr.lastIndexOf(',"zoom":');
+  return idx > 8 && snapStr.startsWith('{"root":') ? snapStr.slice(8, idx) : JSON.stringify(JSON.parse(snapStr).root);
+}
+function historyRootEqual(a, b) { return !!b && extractRootJson(a) === extractRootJson(b); }
 function appendHistory(entry) {
   entry = compactHistoryEntry(entry);
   hist.length = hi + 1; hist.push(entry);
@@ -1608,13 +1643,14 @@ function runHistory(direction) {
 function reportSaveFailure() {
   if (!saveFailureShown && !destroyed) { saveFailureShown = true; toast("Couldn't save changes"); }
 }
-function flushSave() {
+function flushSave(value, rootJson) {
   if (migrationFailed) return;
   try {
-    const value = snap(false);
+    if (rootJson === undefined) { rootJson = serializeRoot(); latestRootJson = rootJson; }
+    if (value === undefined) value = assembleSnap(rootJson, false);
     if(loadedPresentationSnapshot!==null){if(value===loadedPresentationSnapshot)return;loadedPresentationSnapshot=null;}
     if (saveBlocked) {
-      if (JSON.stringify(JSON.parse(value).root) === blockedTree) return;
+      if (rootJson === blockedTree) return;
       saveBlocked = false;
     }
     if (value === lastSavedValue) return;
@@ -1627,17 +1663,20 @@ function flushSave() {
 function save(typing, scrollNodeId) {
   if (zoom !== root && headControls) updateChevron(headControls.arrow, zoom);
   depthController?.reconcile();
-  if(adjustment?.writing){if(!adjustmentSaveTimer)adjustmentSaveTimer=setTimeout(()=>{adjustmentSaveTimer=null;flushSave();},50);}else flushSave();
-  if (typing) { typingSnapshot = snap(); clearTimeout(tm); tm = setTimeout(record, 500); } else record(undefined, false, scrollNodeId);
+  const rootJson = serializeRoot();
+  latestRootJson = rootJson;
+  if(adjustment?.writing){if(!adjustmentSaveTimer)adjustmentSaveTimer=setTimeout(()=>{adjustmentSaveTimer=null;latestRootJson=null;flushSave();},50);}else flushSave(assembleSnap(rootJson, false), rootJson);
+  if (typing) { typingSnapshot = assembleSnap(rootJson, true); clearTimeout(tm); tm = setTimeout(record, 500); } else record(assembleSnap(rootJson, true), false, scrollNodeId);
   schedulePublication();
 }
 function restore(i, scrollNodeId) {
   const value = outlineValue(hist[i]), d = JSON.parse(value);
-  const viewOnly = d.zoom !== zoom.id && historyRootEqual(snap(), value);
+  const currentRootJson = latestRootJson ?? serializeRoot();
+  const viewOnly = d.zoom !== zoom.id && currentRootJson === extractRootJson(value);
   if (viewOnly) blurOutlineText();
   // Search state is keyed by node objects, and undo/redo rebuilds every node: carry it over by id so bullets typed during a search stay visible.
   const keepIds = [...sKeep].map(n => n.id), overIds = [...sOver].map(([n, v]) => [n.id, v]);
-  root = updateUidFromTree(d.root); zoom = find(root, d.zoom) || root; sel.clear();
+  root = updateUidFromTree(d.root); latestRootJson = null; zoom = find(root, d.zoom) || root; sel.clear();
   restoreTopicViews(d.topicViews);
   focusVisits.length = 0;
   for (const {id, expansion} of d.focusViews ?? []) focusVisits.push({id, expansion:new Map(expansion)});
@@ -1709,8 +1748,67 @@ const esc = x => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&
 const el = (t, c) => { const e = document.createElement(t); if (c) e.className = c; return e; };
 // Height is measured before the web font loads, so it is re-measured once fonts are ready (see the end of the script).
 // scrollTop is reset because a leftover internal scroll offset shifts the caret upward and clips it on an empty bullet.
+const measuredHeights = new Map();
+function putMeasuredHeight(key, h) {
+  if (measuredHeights.has(key)) measuredHeights.delete(key);
+  else if (measuredHeights.size >= 10000) {
+    let n = 0;
+    for (const k of measuredHeights.keys()) { measuredHeights.delete(k); if (++n >= 2500) break; }
+  }
+  measuredHeights.set(key, h);
+}
+function textareaCacheKey(t) {
+  const role = t.dataset.role || 'title';
+  const tw = role === 'description' ? t.parentElement?.parentElement : t.parentElement;
+  const parent = tw?.parentElement;
+  const isHead = parent === headEl;
+  const containerWidth = isHead ? headEl.clientWidth : treeEl.clientWidth;
+  const textLevel = isHead ? 'head' : (parent?.dataset?.textLevel ?? REGULAR_LEVEL) + (isHome() ? 'h' : 'f');
+  const visualDepth = isHead ? 0 : (parent?.parentElement?._depth ?? 0);
+  const presFlags = (tw?.classList.contains('map-size-active') ? 1 : 0) |
+    (tw?.classList.contains('map-child-row-active') ? 2 : 0) |
+    (tw?.classList.contains('has-description') ? 4 : 0);
+  return `${containerWidth}|${plainText ? 1 : 0}|${textLevel}|${visualDepth}|${presFlags}|${role}|${t.value}`;
+}
 const setEditorHeight = (t,height) => { t.style.height=height; if(t.dataset.role==='title')t.parentElement.style.setProperty('--map-size-title-height',height); };
-const fit = t => { t.style.height = 'auto'; setEditorHeight(t,t.scrollHeight + 'px'); t.scrollTop = 0; };
+const fit = t => {
+  t.style.height = 'auto';
+  const sh = t.scrollHeight, h = sh + 'px';
+  setEditorHeight(t, h);
+  t.scrollTop = 0;
+  if (sh > 0 && t.isConnected && treeEl.clientWidth > 0 && !t.closest('.photo-row')) putMeasuredHeight(textareaCacheKey(t), h);
+};
+function batchFitTextareas(list) {
+  const arr = Array.isArray(list) ? list : Array.from(list);
+  if (!arr.length) return;
+  const active = document.activeElement, canCache = treeEl.clientWidth > 0;
+  const misses = [], missKeys = [];
+  for (let i = 0; i < arr.length; i++) {
+    const t = arr[i];
+    if (t.closest('.photo-row')) continue;
+    const key = canCache ? textareaCacheKey(t) : null;
+    if (canCache && t !== active) {
+      const cached = measuredHeights.get(key);
+      if (cached !== undefined) {
+        setEditorHeight(t, cached);
+        t.scrollTop = 0;
+        continue;
+      }
+    }
+    misses.push(t);
+    missKeys.push(key);
+  }
+  if (!misses.length) return;
+  for (let i = 0; i < misses.length; i++) misses[i].style.height = 'auto';
+  const heights = new Array(misses.length);
+  for (let i = 0; i < misses.length; i++) heights[i] = misses[i].scrollHeight;
+  for (let i = 0; i < misses.length; i++) {
+    const t = misses[i], sh = heights[i], h = sh + 'px';
+    setEditorHeight(t, h);
+    t.scrollTop = 0;
+    if (canCache && sh > 0 && t.isConnected) putMeasuredHeight(missKeys[i], h);
+  }
+}
 
 const REGULAR_LEVEL = 2;
 // Keep the existing preference key so saved Home choices also apply in Focus.
@@ -1767,7 +1865,7 @@ function refreshNodeEditor(binding) {
     let hl = parent.querySelector(':scope > .hl');
     if (searching() && !head) { if (!hl) { hl = el('div', 'hl'); hl.setAttribute('aria-hidden', 'true'); parent.insertBefore(hl, t); } hl.innerHTML = editorMark(n.text, offset, t.value.length); }
     else if (hl) hl.remove();
-    fit(t);
+    if (t.isConnected) fit(t);
   }
 }
 const childRowGlyph = '<svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5.5V11M2.5 11V8.25h13V11"/><rect x="6.75" y="1" width="4.5" height="4.5" rx="1"/><rect x=".75" y="11" width="3.5" height="3.5" rx=".8"/><rect x="7.25" y="11" width="3.5" height="3.5" rx=".8"/><rect x="13.75" y="11" width="3.5" height="3.5" rx=".8"/></svg>';
@@ -1865,10 +1963,11 @@ function bindField(binding, t) {
   const hasBoundary = () => binding.head&&hist.some(edge=>edge?.titleBoundary===binding.getNode().id);
   const alignHeaderHistory = () => {
     clearTimeout(tm);tm=null;typingSnapshot=null;
-    const value=snap();let match=-1;
+    const rootJson=serializeRoot();latestRootJson=rootJson;
+    const value=assembleSnap(rootJson,true);let match=-1;
     for(let i=0;i<hist.length;i++)if(outlineValue(hist[i])===value&&(match<0||Math.abs(i-hi)<Math.abs(match-hi)))match=i;
     if(match>=0)hi=match;
-    flushSave();schedulePublication();
+    flushSave(assembleSnap(rootJson,false),rootJson);schedulePublication();
   };
   const boundaryHistory = direction => {
     if(!binding.head||composing||historyComposing)return false;
@@ -1975,15 +2074,28 @@ function keepSheetPosition(update, anchorId, fallbackToTop = false) {
   const scope = zoom.id, scroll = treeEl.scrollTop, bounds = treeEl.getBoundingClientRect();
   if (!bounds.height || !els.size) { update(); return; }
   const rows = [...els], anchors = [];
+  let start = 0, end = rows.length;
+  while (start < end) {
+    const middle = (start + end) >>> 1;
+    if (rows[middle][1].getBoundingClientRect().bottom <= bounds.top) start = middle + 1;
+    else end = middle;
+  }
   let first = -1, after = rows.length, preferred;
-  for (const [index, [node, row]] of rows.entries()) {
-    const rect = row.getBoundingClientRect();
+  for (let index = start; index < rows.length; index++) {
+    const [node, row] = rows[index], rect = row.getBoundingClientRect();
     if (rect.top >= bounds.bottom) { after = index; break; }
     if (rect.bottom <= bounds.top) continue;
     if (first < 0) first = index;
     const anchor = [node.id, rect.top - bounds.top];
     if (node.id === anchorId) preferred = anchor;
     else anchors.push(anchor);
+  }
+  if (!preferred && anchorId != null) {
+    const anchorNode = find(root, anchorId), anchorRow = anchorNode && els.get(anchorNode);
+    if (anchorRow?.isConnected) {
+      const rect = anchorRow.getBoundingClientRect();
+      if (rect.bottom > bounds.top && rect.top < bounds.bottom) preferred = [anchorId, rect.top - bounds.top];
+    }
   }
   update();
   if (zoom.id !== scope) return;
@@ -2047,7 +2159,7 @@ function drawOutline(scrollNodeId) {
   if (!isHome() && !isOpen(zoom) && realChildren(zoom).length) { sel.clear(); anchor = cursor = null; }
   children.forEach(c => treeEl.appendChild(row(c, false, 0)));
   if (searching() && !sShown.size) { const m = el('div', 'nomatch'); m.textContent = 'No matches'; treeEl.appendChild(m); }
-  treeEl.querySelectorAll('textarea[data-id]').forEach(fit);
+  batchFitTextareas(treeEl.querySelectorAll('textarea[data-id]'));
   crumbs(); head(); save(false, scrollNodeId);
 }
 // Big title for the bullet you zoomed into (hidden at Home). It edits that bullet's text.
@@ -2350,6 +2462,74 @@ function updateChevron(arrow, node) {
   if (hasChildren) arrow.setAttribute('aria-expanded', String(open));
   else arrow.removeAttribute('aria-expanded');
 }
+const canReconcileOpenDom = () => !searching() && zoom.id === renderedZoomId && (isHome() || isOpen(zoom) || !realChildren(zoom).length);
+function reconcileOpenDom(changedNodes, applyChanges, anchorId) {
+  clearFocusMotion();
+  keepSheetPosition(() => {
+    applyChanges();
+    const targetSet = new Set(changedNodes), allNewTextareas = [];
+    let anyCollapsed = false;
+    (function visitMounted(parent) {
+      for (const node of topicChildren(parent)) {
+        const r = els.get(node);
+        if (!r?.isConnected) continue;
+        const wrap = r.parentElement, kidsEl = wrap.querySelector(':scope > .kids');
+        if (targetSet.has(node)) {
+          const open = isOpen(node), arrowEl = r.querySelector(':scope > .arrow');
+          if (arrowEl) updateChevron(arrowEl, node);
+          r.querySelector(':scope > .bullet').classList.toggle('closed', !!(node.children.length && !open));
+          if (!open) {
+            anyCollapsed = true;
+            if (kidsEl) {
+              const active = ownedActiveElement();
+              if (active && kidsEl.contains(active)) active.blur();
+              removePhotoPreviews(kidsEl);
+              cleanDomTree(kidsEl);
+              kidsEl.remove();
+            }
+            continue;
+          }
+          if (!kidsEl) {
+            const kk = shownKids(node);
+            if (kk.length) {
+              const k = el('div', 'kids'), inSel = r.classList.contains('sel'), nextDepth = (wrap._depth ?? 0) + 1;
+              kk.forEach(c => k.appendChild(row(c, inSel, nextDepth)));
+              wrap.appendChild(k);
+              allNewTextareas.push(...k.querySelectorAll('textarea[data-id]'));
+            }
+            continue;
+          }
+        }
+        if (kidsEl && isOpen(node)) visitMounted(node);
+      }
+    })(zoom);
+    if (allNewTextareas.length) batchFitTextareas(allNewTextareas);
+    if (anyCollapsed && sel.size) {
+      let selChanged = false;
+      for (const s of [...sel]) {
+        let p = par.get(s), openPath = inTopicView(s);
+        while (openPath && p && p !== zoom) {
+          if (!isOpen(p)) openPath = false;
+          else p = par.get(p);
+        }
+        if (!openPath || p !== zoom) { sel.delete(s); selChanged = true; }
+      }
+      if (selChanged) paint();
+    }
+    const prevEls = new Map(els);
+    els.clear();
+    (function walkShown(parent) {
+      for (const c of shownKids(parent)) {
+        const rowEl = prevEls.get(c);
+        if (rowEl) els.set(c, rowEl);
+        walkShown(c);
+      }
+    })(zoom);
+  }, anchorId);
+  if (zoom !== root && headControls) updateChevron(headControls.arrow, zoom);
+  if (menuNode && menu.classList.contains('show')) { syncPresentationMenu(); syncMenuActions(); }
+  save(false, anchorId);
+}
 function createNodeControls(getNode, focused = false) {
   const arrow = el('button', 'arrow'), more = el('button', 'dots');
   arrow.innerHTML = '<svg viewBox="0 0 26 26" fill="currentColor" aria-hidden="true"><path d="M8.5 8L17.5 13L8.5 18Z"/></svg>';
@@ -2368,6 +2548,11 @@ function createNodeControls(getNode, focused = false) {
     const node = getNode();
     if (!realChildren(node).length) return;
     const open = !isOpen(node);
+    const r = !focused && !(e.ctrlKey || e.metaKey) && !searching() ? els.get(node) : null;
+    if (r?.isConnected && canReconcileOpenDom()) {
+      reconcileOpenDom([node], () => setNodeOpen(node, open), node.id);
+      return;
+    }
     // The header keeps its SVG. A sheet redraw replaces the row SVG, so carry its current angle across.
     const angle = focused ? null : getComputedStyle(arrow.firstElementChild).transform;
     if (e.ctrlKey || e.metaKey) setOpen(node, open); else setNodeOpen(node, open);
@@ -2388,7 +2573,7 @@ function createNodeControls(getNode, focused = false) {
 
 // d = depth of this row in the current view (0 = top level), used only for text size and weight.
 function row(n, inSel, d) {
-  const wrap = el('div', 'node'); wrap.dataset.id = n.id;
+  const wrap = el('div', 'node'); wrap.dataset.id = n.id; wrap._depth = d;
   const r = el('div', 'row'); const selOn = inSel || sel.has(n); if (selOn) r.classList.add('sel'); els.set(n, r);
   setLevel(r, isHome() ? d : d + 1);
   const {more, arrow} = createNodeControls(() => n);
@@ -3228,8 +3413,14 @@ function createDepthController(){
     const token=session.token;
     adjustment.writing=true;writing=true;
     try{
-      for(const {node,open} of state.changes)writeViewOpen(node,open);
-      redraw();
+      if(canReconcileOpenDom()){
+        const active=ownedActiveElement();
+        const anchorId=active?.matches('#ol-tree textarea[data-id]')?+active.dataset.id:active?.matches('.photo-caret')?+active.closest('.node').dataset.id:undefined;
+        reconcileOpenDom(state.changes.map(c=>c.node),()=>{for(const {node,open} of state.changes)writeViewOpen(node,open);},anchorId);
+      }else{
+        for(const {node,open} of state.changes)writeViewOpen(node,open);
+        redraw();
+      }
     }finally{writing=false;if(adjustment?.token===token)adjustment.writing=false;}
     if(kind==='tap')finishGesture();
     refresh();emit('expansionLevel',{level,source});return true;
@@ -3282,13 +3473,17 @@ topMenu.onclick = e => {
     const plain = e.target.dataset.style === 'plain';
     if (plain === plainText) return;
     plainText = plain;
+    measuredHeights.clear();
     try { localStorage.setItem(TEXT_STYLE_KEY, plain ? 'plain' : 'hierarchy'); } catch (_) {}
     updateTextStyleMenu();
     keepSheetPosition(() => {
+      const titles = [];
       container.querySelectorAll('.head.show[data-text-level], .row[data-text-level]').forEach(editor => {
         setLevel(editor, Number(editor.dataset.textLevel));
-        fit(editor.querySelector('textarea[data-role="title"]'));
+        const title = editor.querySelector('textarea[data-role="title"]');
+        if (title) titles.push(title);
       });
+      batchFitTextareas(titles);
     });
   }
 };
@@ -3573,22 +3768,24 @@ const refit = () => {
     const width = container.getBoundingClientRect().width, treeWidth = treeEl.getBoundingClientRect().width;
     if (!width || !treeWidth) { refitWidth = refitTreeWidth = null; return; }
     if (!refitFontDirty && width === refitWidth && treeWidth === refitTreeWidth) return;
+    measuredHeights.clear();
     clearFocusMotion();
     paneLayout(); resizeCrumbs();
-    const textareas = [...container.querySelectorAll('#ol-tree textarea[data-id], #ol-head textarea')];
-    // Preserve a visible row while sequentially measuring a scrolled sheet.
-    if (treeEl.scrollTop) keepSheetPosition(() => textareas.forEach(fit));
-    else {
-      textareas.forEach(t => { t.style.height = 'auto'; });
-      const heights = textareas.map(t => t.scrollHeight);
-      textareas.forEach((t, i) => { setEditorHeight(t,heights[i] + 'px'); });
-      textareas.forEach(t => { t.scrollTop = 0; });
-    }
+    const textareas = container.querySelectorAll('#ol-tree textarea[data-id], #ol-head.show textarea');
+    // Preserve a visible row while batch-measuring a scrolled sheet without scrollTop clamping.
+    if (treeEl.scrollTop > 0) {
+      const prevMinH = treeEl.style.minHeight;
+      keepSheetPosition(() => {
+        treeEl.style.minHeight = treeEl.scrollHeight + 'px';
+        batchFitTextareas(textareas);
+      });
+      treeEl.style.minHeight = prevMinH;
+    } else batchFitTextareas(textareas);
     ownedActiveElement()?._photoCaret?.position();
     refitWidth = width; refitTreeWidth = treeWidth; refitFontDirty = false;
   });
 };
-const refitFonts = () => { if (destroyed) return; refitFontDirty = true; refit(); resizeCrumbs(); };
+const refitFonts = () => { if (destroyed) return; measuredHeights.clear(); refitFontDirty = true; refit(); resizeCrumbs(); };
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(refitFonts);
 if (document.fonts && document.fonts.addEventListener) {
   document.fonts.addEventListener('loadingdone', refitFonts);
@@ -4331,7 +4528,7 @@ function updateWorkspaceMenu() {
 load();
 initializeWorkspace();
 initializeTopicViews();
-if (saveBlocked) blockedTree = JSON.stringify(JSON.parse(snap()).root);
+if (saveBlocked) blockedTree = serializeRoot();
 render();
 listen(window, 'pagehide', flushSave);
 listen(document, 'visibilitychange', () => { if (document.visibilityState === 'hidden') flushSave(); });
