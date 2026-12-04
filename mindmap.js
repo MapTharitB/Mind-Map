@@ -1,4 +1,4 @@
-/* MindMap 1.21.10 | apiVersion 1 | Classic mountable module.
+/* MindMap 1.21.11 | apiVersion 1 | Classic mountable module.
  * Frozen source: Original/mindmap.original.html; Phase 2 extraction recipe in dev/.
  * Host supplies usable dimensions and the Outliner CSS color-token contract.
  */
@@ -1431,6 +1431,22 @@ function makeHbFont(hb,tf){
   return font;
 }
 
+let cachedHb=null,cachedTfR=null,cachedTfB=null,cachedHbFontR=null,cachedHbFontB=null;
+async function loadPdfResources(){
+  const [hb,tfR,tfB]=await Promise.all([
+    cachedHb??import('https://unpkg.com/harfbuzzjs@1.4.0').catch(error=>{
+      throw new Error('Could not load the PDF text engine. Check your connection, then reload and try again.',{cause:error});
+    }),
+    cachedTfR??fetchTTF(SARABUN_REGULAR_URLS),
+    cachedTfB??fetchTTF(SARABUN_BOLD_URLS),
+  ]);
+  cachedHb=hb;
+  if(tfR&&!cachedTfR){cachedTfR=tfR;cachedHbFontR=makeHbFont(hb,tfR);}
+  if(tfB&&!cachedTfB){cachedTfB=tfB;cachedHbFontB=makeHbFont(hb,tfB);}
+  return{hb,tfR:cachedTfR,tfB:cachedTfB,hbFontR:cachedHbFontR,hbFontB:cachedHbFontB};
+}
+
+// AUTHORIZED REQUIREMENT: Download PDF must remain a single direct-download button across desktop and iPad/iPhone Safari (no two-step Save/Open PDF UI).
 async function exportPDF({onWarning}={}){
   if(destroyed||pdfBusy)return;
   const hosted=typeof onWarning==='function';
@@ -1440,19 +1456,11 @@ async function exportPDF({onWarning}={}){
     if(pendingRender)throw new Error('The map is updating. Try downloading again.');
     if(!st.lay)return;
     const snapshot=capturePdfLayout(st.lay);
-    const [hb,tfR,tfB]=await Promise.all([
-      import('https://unpkg.com/harfbuzzjs@1.4.0').catch(error=>{
-        throw new Error('Could not load the PDF text engine. Check your connection, then reload and try again.',{cause:error});
-      }),
-      fetchTTF(SARABUN_REGULAR_URLS),
-      fetchTTF(SARABUN_BOLD_URLS),
-    ]);
+    const {hb,tfR,tfB,hbFontR,hbFontB}=await loadPdfResources();
     if(destroyed)return;
-    const hbFontR=makeHbFont(hb,tfR);
-    const hbFontB=makeHbFont(hb,tfB);
-    const file=await _buildPDF(snapshot,hb,hbFontR,hbFontB,tfR,tfB);
-    if(!file||destroyed)return;
-    downloadPDF(file);
+    const blob=await _buildPDF(snapshot,hb,hbFontR,hbFontB,tfR,tfB);
+    if(!blob||destroyed)return;
+    downloadPDF(blob,snapshot.filename);
     if(!destroyed&&(!tfR||!tfB)){
       const message='PDF font download failed. Thai output may be incomplete.';
       if(hosted){try{onWarning(message);}catch(error){console.error(error);}}
@@ -1493,27 +1501,33 @@ function capturePdfLayout(lay){
 }
 
 /* ── PDF object store ── */
+const pdfTextEncoder=new TextEncoder();
+const toPdfBytes=part=>part instanceof Uint8Array?part:pdfTextEncoder.encode(part);
 function createPdfStore(){
   let _oid=0;
   const nid=()=>++_oid;
   const objArr=[];
-  function set(id,...parts){objArr[id-1]=new Blob([`${id} 0 obj\n`,...parts,'\nendobj\n']);}
+  function set(id,...parts){
+    const chunks=[toPdfBytes(`${id} 0 obj\n`),...parts.map(toPdfBytes),toPdfBytes('\nendobj\n')];
+    let size=0;for(const c of chunks)size+=c.byteLength;
+    objArr[id-1]={chunks,size};
+  }
   function setStream(id,data,entries=''){
-    const content=data instanceof Blob?data:new Blob([data]);
-    set(id,`<< /Length ${content.size}${entries?' '+entries:''} >>\nstream\n`,content,'\nendstream');
+    const content=toPdfBytes(data);
+    set(id,`<< /Length ${content.byteLength}${entries?' '+entries:''} >>\nstream\n`,content,'\nendstream');
   }
   function totalObjs(){return _oid;}
   function assembleBody(baseOffset=0){
     const offs=[],parts=[];let pos=baseOffset;
-    for(const o of objArr){offs.push(pos);parts.push(o);pos+=o.size;}
+    for(const o of objArr){offs.push(pos);for(const c of o.chunks)parts.push(c);pos+=o.size;}
     return{parts,offs,xrefPos:pos};
   }
   return{nid,set,setStream,totalObjs,assembleBody};
 }
 
 /* ── TTF font embedding ── */
-function embedTTFFont({set:setObj,setStream},tf,t0Id,cidId,dscId,fid,ucId,bname){
-  if(!tf)return;
+function preparePdfFontTables(tf,bname){
+  if(tf.pdfTables)return tf.pdfTables;
   const H='0123456789abcdef';
   let hex='';for(let i=0;i<tf.data.length;i++){const b=tf.data[i];hex+=H[b>>4]+H[b&0xF];}
   const g2u=new Map();
@@ -1535,11 +1549,17 @@ function embedTTFFont({set:setObj,setStream},tf,t0Id,cidId,dscId,fid,ucId,bname)
   const sc=tf.bbox.map(v=>Math.round(v*1000/tf.upm));
   const pA=Math.round(tf.asc*1000/tf.upm),pD=Math.round(tf.desc*1000/tf.upm);
   const dw=Math.round((tf.aw[0]||500)*1000/tf.upm);
+  return(tf.pdfTables={wArr,sc:sc.join(' '),pA,pD,capH:Math.round(pA*0.72),dw,hexBytes:pdfTextEncoder.encode(hex+'>'),tucBytes:pdfTextEncoder.encode(tuc)});
+}
+
+function embedTTFFont({set:setObj,setStream},tf,t0Id,cidId,dscId,fid,ucId,bname){
+  if(!tf)return;
+  const {wArr,sc,pA,pD,capH,dw,hexBytes,tucBytes}=preparePdfFontTables(tf,bname);
   setObj(t0Id,`<< /Type /Font /Subtype /Type0 /BaseFont /${bname} /Encoding /Identity-H /DescendantFonts [${cidId} 0 R] /ToUnicode ${ucId} 0 R >>`);
   setObj(cidId,`<< /Type /Font /Subtype /CIDFontType2 /BaseFont /${bname} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${dscId} 0 R /DW ${dw} /W [${wArr}] >>`);
-  setObj(dscId,`<< /Type /FontDescriptor /FontName /${bname} /Flags 4 /FontBBox [${sc.join(' ')}] /ItalicAngle 0 /Ascent ${pA} /Descent ${pD} /CapHeight ${Math.round(pA*0.72)} /StemV 80 /FontFile2 ${fid} 0 R >>`);
-  setStream(fid,hex+'>',`/Filter /ASCIIHexDecode /Length1 ${tf.data.length}`);
-  setStream(ucId,tuc);
+  setObj(dscId,`<< /Type /FontDescriptor /FontName /${bname} /Flags 4 /FontBBox [${sc}] /ItalicAngle 0 /Ascent ${pA} /Descent ${pD} /CapHeight ${capH} /StemV 80 /FontFile2 ${fid} 0 R >>`);
+  setStream(fid,hexBytes,`/Filter /ASCIIHexDecode /Length1 ${tf.data.length}`);
+  setStream(ucId,tucBytes);
 }
 
 function resolvePdfFont(tfR,tfB,isB){
@@ -1574,7 +1594,7 @@ async function addPdfImage(store,images,key,{rgb,alpha,width,height}){
   const canCompress=typeof CompressionStream==='function';
   async function writeImage(samples,width,height,colorSpace,mask=''){
     const id=store.nid();
-    const data=canCompress?await new Response(new Blob([samples]).stream().pipeThrough(new CompressionStream('deflate'))).blob():samples;
+    const data=canCompress?new Uint8Array(await new Response(new Blob([samples]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()):samples;
     const filter=canCompress?' /Filter /FlateDecode':'';
     store.setStream(id,data,`/Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace ${colorSpace} /BitsPerComponent 8${filter}${mask}`);
     return id;
@@ -1794,26 +1814,31 @@ async function _buildPDF(snapshot,hb,hbFontR,hbFontB,tfR,tfB){
   if(tfR)embedTTFFont(store,tfR,f3Id,f3CId,f3DId,f3FId,f3UId,'Sarabun-Regular');
   if(tfB)embedTTFFont(store,tfB,f4Id,f4CId,f4DId,f4FId,f4UId,'Sarabun-Bold');
 
-  const headerParts=['%PDF-1.4\n'];
-  // A PDF with binary streams marks its header as binary.
-  if(images.size)headerParts.push(new Uint8Array([37,226,227,207,211,10]));
-  const hdr=new Blob(headerParts);
-  const{parts,offs,xrefPos}=store.assembleBody(hdr.size);
+  const hdr=images.size
+    ?new Uint8Array([37,80,68,70,45,49,46,52,10,37,226,227,207,211,10])
+    :pdfTextEncoder.encode('%PDF-1.4\n');
+  const{parts,offs,xrefPos}=store.assembleBody(hdr.byteLength);
   const totalObjs=store.totalObjs();
   let xref=`xref\n0 ${totalObjs+1}\n0000000000 65535 f \n`;
   for(const off of offs)xref+=`${String(off).padStart(10,'0')} 00000 n \n`;
   const trailer=`trailer\n<< /Size ${totalObjs+1} /Root ${catId} 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
-  // Safari previews application/pdf inline over the page; octet-stream forces a file download.
-  return new File([hdr,...parts,xref,trailer],snapshot.filename,{type:'application/octet-stream'});
+  const tail=pdfTextEncoder.encode(xref+trailer);
+  const pdfBytes=new Uint8Array(xrefPos+tail.byteLength);
+  pdfBytes.set(hdr,0);
+  let offset=hdr.byteLength;
+  for(const part of parts){pdfBytes.set(part,offset);offset+=part.byteLength;}
+  pdfBytes.set(tail,offset);
+  // Safari previews application/pdf inline over the page; a flat octet-stream Blob forces a direct download without WebKit multi-Blob File IPC failures ("example.com").
+  return new Blob([pdfBytes],{type:'application/octet-stream'});
 }
 
-function downloadPDF(file){
-  const url=URL.createObjectURL(file);
+function downloadPDF(blob,filename){
+  const url=URL.createObjectURL(blob);
   const a=document.createElement('a');
-  a.href=url;a.download=file.name;a.hidden=true;
-  objectURLs.add(url);container.appendChild(a);a.click();
+  a.href=url;a.download=filename;a.hidden=true;
+  objectURLs.add(url);container.appendChild(a);a.click();a.remove();
   // Let the browser finish taking ownership of the file before releasing its URL.
-  setTimeout(()=>{a.remove();if(objectURLs.delete(url))URL.revokeObjectURL(url);},60000);
+  setTimeout(()=>{if(objectURLs.delete(url))URL.revokeObjectURL(url);},60000);
 }
 
 const st={lay:null,scale:1,panX:0,panY:0};
@@ -2768,7 +2793,7 @@ function destroy(){
   if(destroyed)return;
   if(drawFrame!==null){cancelAnimationFrame(drawFrame);drawFrame=null;}
   cancelGestures();clearMapPhotos();destroyed=true;pendingColor=false;parsedSourceRoot=null;highlightCache=null;searchQuery='';
-  _capFracCache.clear();_inkCache.clear();_mwCache.clear();_thaiCache.clear();
+  _capFracCache.clear();_inkCache.clear();_mwCache.clear();_thaiCache.clear();cachedHb=cachedTfR=cachedTfB=cachedHbFontR=cachedHbFontB=null;
   pdfPhotoLease?.release();pdfPhotoLease=null;
   observer.disconnect();listeners.forEach(remove=>remove());
   timers.forEach(id=>window.clearTimeout(id));frames.forEach(id=>window.cancelAnimationFrame(id));
@@ -2781,5 +2806,5 @@ if(opts.settings)setSettings(opts.settings);
 if(!ownsFont)loadFonts();
 return{setText,fit,getSettings,setSettings,exportPDF,resetView,destroy,setViewportInsets,getSettingBounds,setChromeOcclusion,setColorSeed,setSearchQuery,zoomToNode,cancelNodeZoom};
 }
-window.MindMap={version:'1.21.10',apiVersion:1,capabilities:['text-input','photo-attachments-v1','node-title-lines','viewport-fit','settings-v1','pdf-export','pdf-photo-export-v1','reset-view','placeholderNodes','viewport-insets','settings-bounds','chrome-occlusion','live-viewport-fit','color-seed-only','node-descriptions','branch-layout-v1','branch-layout-v2','root-layout-v1','root-order-v1','branch-scale-v1','branch-length-limit-v1','canvas-interaction-v1','search-highlight-v1','node-presentation-v1','node-presentation-v2','node-presentation-v3','confirmed-single-tap-v1','outline-reveal-v1','zoom-to-node-v1'],mount};
+window.MindMap={version:'1.21.11',apiVersion:1,capabilities:['text-input','photo-attachments-v1','node-title-lines','viewport-fit','settings-v1','pdf-export','pdf-photo-export-v1','reset-view','placeholderNodes','viewport-insets','settings-bounds','chrome-occlusion','live-viewport-fit','color-seed-only','node-descriptions','branch-layout-v1','branch-layout-v2','root-layout-v1','root-order-v1','branch-scale-v1','branch-length-limit-v1','canvas-interaction-v1','search-highlight-v1','node-presentation-v1','node-presentation-v2','node-presentation-v3','confirmed-single-tap-v1','outline-reveal-v1','zoom-to-node-v1'],mount};
 })();

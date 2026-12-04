@@ -660,6 +660,7 @@ const css = String.raw`/* REQUIREMENT (full width layout): the toolbar and bread
 .moa-outliner .bullet{position:relative}
 .moa-outliner textarea{flex:1;min-width:0;min-height:var(--bh);font:inherit;color:inherit;background:transparent;border:0;outline:0;resize:none;padding:3px 4px;overflow:hidden;line-height:var(--lh);display:block}
 .moa-outliner .kids{margin-left:11px;padding-left:20px;border-left:1px solid var(--line)}
+.moa-outliner .virt-spacer{display:block;width:100%;pointer-events:none;flex:none;margin:0;padding:0;border:0}
 /* REQUIREMENT: export feedback is this small Copied toast, NOT a dialog. */
 #ol-toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translate(-50%,8px);width:max-content;max-width:calc(100% - 28px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));overflow-wrap:anywhere;background:var(--page);color:var(--ink);border:1px solid var(--accent);border-radius:8px;padding:7px 14px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:30}
 #ol-toast.show{opacity:1;transform:translate(-50%,0)}
@@ -1121,7 +1122,7 @@ function destroy() {
   globalListeners.length = 0;
   if (headerSlot) opts.headerContent.remove(); // Supplied content/listeners belong to the host.
   ownedNodes.forEach(node => { cleanDomTree(node); node.remove(); });
-  measuredHeights.clear(); latestRootJson = observedRootJson = publishedRootJson = null; publishedOpenMap = null;
+  measuredHeights.clear(); singleLineHeights.clear(); exactRowHeights.clear(); mountedWraps.clear(); els.clear(); rowHeights = prefixY = null; forcedPinNode = null; virtScrollRaf = 0; invalidateVis(); idMap.clear(); latestRootJson = observedRootJson = publishedRootJson = null; publishedOpenMap = null;
   dropLine.remove(); style.remove(); container.classList.remove('ipad-safari', 'touch-moving', 'multi', 'pane-controls', 'pane-narrow', 'pane-small', 'integrated-header', 'pane-full');
   if (!hadHostClass) container.classList.remove('moa-outliner');
   subscribers.forEach(set => set.clear()); transientToggles.clear();
@@ -1133,6 +1134,7 @@ const subscribers = new Map(['change', 'toggle', 'zoom', 'paneAction', 'zoomToNo
 let publicationReady = false, publicationQueued = false, changeTimer = null, revision = 0;
 let publishedOpenMap = null, observedRootJson = null, publishedRootJson = null;
 let immediateZoomId = null, immediateTopicsJson = '[]', immediateFocusJson = '[]';
+let stateVersion = 0, treeMutationId = 0, publishedOpenMutationId = -1;
 const transientToggles = new Map();
 function getSnapshot(options = {}) {
   const subject = options.subjectOnly ? currentSubject() : null;
@@ -1224,6 +1226,7 @@ function collectOpenStates(prevMap, changes) {
 }
 function initializePublication() {
   publishedOpenMap = collectOpenStates(null, null);
+  publishedOpenMutationId = treeMutationId;
   observedRootJson = publishedRootJson = latestRootJson ?? (latestRootJson = serializeRoot());
   immediateZoomId = zoom === root ? null : zoom.id;
   immediateTopicsJson = JSON.stringify(snapshotTopicViews());
@@ -1243,8 +1246,11 @@ function schedulePublication() {
     if (destroyed) return;
     publicationQueued = false;
     const data = latestRootJson ?? (latestRootJson = serializeRoot());
-    const changes = [], nextOpenMap = collectOpenStates(publishedOpenMap, changes);
-    publishedOpenMap = nextOpenMap;
+    const changes = [];
+    if (publishedOpenMutationId !== treeMutationId || !publishedOpenMap) {
+      publishedOpenMap = collectOpenStates(publishedOpenMap, changes);
+      publishedOpenMutationId = treeMutationId;
+    }
     const transientChanges = [];
     transientToggles.forEach((v, id) => { if (v.before !== v.open) transientChanges.push({ id, open: v.open }); });
     transientToggles.clear();
@@ -1292,9 +1298,13 @@ function schedulePublication() {
 // - Do NOT add an export dialog, an indent or prefix selector, or the word subtree to menu labels.
 // - Do NOT add frameworks or a build step, do not split the file, do not add features nobody asked for.
 let uid = 0;
-const mk = (t = '') => ({ id: ++uid, text: t, children: [], open: true });
+const idMap = new Map();
+const mk = (t = '') => { const node = { id: ++uid, text: t, children: [], open: true }; idMap.set(node.id, node); return node; };
 const KEY = 'outliner-v1';
 let root, zoom, par = new Map();
+let visNodes = null, visIndexMap = null, visDepths = null, visSubtreeEnd = null, visCache = null, visVersion = -1;
+function invalidateVis() { stateVersion++; visNodes = visIndexMap = visDepths = visSubtreeEnd = visCache = null; }
+function markTreeMutated() { treeMutationId++; latestRootJson = null; invalidateVis(); }
 const focusVisits = [];
 
 function snapshotFocusViews() {
@@ -1305,8 +1315,12 @@ function viewOpen(node, visit = focusVisits.at(-1)) {
 }
 function writeViewOpen(node, open) {
   const visit = focusVisits.at(-1);
-  if (visit && isWithin(node, visit.id)) visit.expansion.set(node.id, open);
-  else node.open = open;
+  if (visit && isWithin(node, visit.id)) {
+    if (visit.expansion.get(node.id) !== open) { visit.expansion.set(node.id, open); invalidateVis(); }
+  } else if (node.open !== open) {
+    node.open = open;
+    markTreeMutated();
+  }
 }
 function isWithin(node, ancestorId) {
   for (let current = node; current; current = par.get(current)) {
@@ -1324,14 +1338,16 @@ function enterFocus(node) {
     if (!viewOpen(parent, source)) { visible = false; break; }
     if (parent.id === source?.id) break;
   }
-  const expansion = new Map();
-  function inherit(current, reachable) {
+  const expansion = new Map(), stack = [[node, visible]];
+  while (stack.length) {
+    const [current, reachable] = stack.pop();
     const open = reachable && viewOpen(current, source);
     expansion.set(current.id, current === node || open);
-    realChildren(current).forEach(child => inherit(child, open));
+    const kids = realChildren(current);
+    for (let i = kids.length - 1; i >= 0; i--) stack.push([kids[i], open]);
   }
-  inherit(node, visible);
   focusVisits.push({id:node.id, expansion});
+  invalidateVis();
 }
 function reconcileFocusVisits(nodes) {
   let parent = root;
@@ -1341,6 +1357,7 @@ function reconcileFocusVisits(nodes) {
       focusVisits.length = i;
       zoom = parent;
       sOver.clear();
+      invalidateVis();
       return;
     }
     for (const id of visit.expansion.keys()) {
@@ -1362,6 +1379,7 @@ function restoreTopicViews(views = []) {
     if (view.active || ids.size) topicViews.set(view.subjectId, {active:view.active, ids});
   }
   topicOwners = null;
+  invalidateVis();
 }
 function topicView(subject = currentSubject()) { return subject && topicViews.get(subject.id); }
 function hasFocusTopics(subject = currentSubject()) { return !!(subject && topicView(subject)?.active); }
@@ -1383,10 +1401,16 @@ function inTopicView(node) {
   let branch = node, parent = par.get(branch);
   while (parent && parent !== root) {
     const view = topicViews.get(parent.id);
-    if (root.children.includes(parent)) return !view?.active || view.ids.has(branch.id);
+    if (par.get(parent) === root || root.children.includes(parent)) return !view?.active || view.ids.has(branch.id);
     branch = parent; parent = par.get(branch);
   }
   return true;
+}
+function topicFilteredRealChildren(node) {
+  const children = realChildren(node);
+  if (!children.length) return children;
+  const view = topicViews.get(node.id);
+  return view?.active && (par.get(node) === root || root.children.includes(node)) ? children.filter(c => view.ids.has(c.id)) : children;
 }
 function guardTopicBoundary(blocked) {
   if (blocked) toast('Show the full subject to change topics across hidden branches.');
@@ -1411,6 +1435,7 @@ function reconcileTopicViews() {
   }
   for (const id of topicViews.keys()) if (!root.children.some(node => node.id === id)) topicViews.delete(id);
   topicOwners = next;
+  invalidateVis();
 }
 function setTopicFocus(subjectId, ids, {active = true} = {}) {
   if (destroyed || !opts.subjectWorkspace || workspaceVersion !== 1 || typeof active !== 'boolean') return false;
@@ -1418,7 +1443,7 @@ function setTopicFocus(subjectId, ids, {active = true} = {}) {
   if (!subject || !Array.isArray(ids) || ids.some(id => !realChildren(subject).some(node => node.id === id)) || active && !ids.length || !prepareWorkspaceChange()) return false;
   blurOutlineText(); endSearch(false);
   topicViews.set(subjectId, {active, ids:new Set(ids)});
-  enterFocus(subject); zoom = subject; sel.clear(); anchor = cursor = null;
+  enterFocus(subject); zoom = subject; invalidateVis(); sel.clear(); anchor = cursor = null;
   render(); return true;
 }
 function initializeTopicViews() {
@@ -1430,7 +1455,18 @@ function initializeTopicViews() {
   restoreTopicViews(views); reconcileTopicViews();
 }
 
-function updateUidFromTree(n) { uid = Math.max(uid, n.id); n.children.forEach(updateUidFromTree); return n; }
+function updateUidFromTree(n) {
+  idMap.clear();
+  const stack = [n];
+  while (stack.length) {
+    const cur = stack.pop();
+    uid = Math.max(uid, cur.id);
+    idMap.set(cur.id, cur);
+    for (let i = cur.children.length - 1; i >= 0; i--) stack.push(cur.children[i]);
+  }
+  markTreeMutated();
+  return n;
+}
 function load() {
   try {
     const s = localStorage.getItem(KEY);
@@ -1462,8 +1498,21 @@ function load() {
   root = mk('root');
   zoom = root;
 }
-function find(n, id) { if (n.id === id) return n; for (const c of n.children) { const r = find(c, id); if (r) return r; } return null; }
-const sel = new Set(), els = new Map();
+const find = (n, id) => {
+  if (n === root) {
+    const hit = idMap.get(id);
+    if (hit) return hit;
+  }
+  const stack = [n];
+  while (stack.length) {
+    const cur = stack.pop();
+    if (cur.id === id) return cur;
+    for (let i = cur.children.length - 1; i >= 0; i--) stack.push(cur.children[i]);
+  }
+  return null;
+};
+const sel = new Set(), els = new Map(), mountedWraps = new Map(), exactRowHeights = new Map();
+let rowHeights = new Float64Array(0), prefixY = new Float64Array(1), winStart = 0, winEnd = 0, winStartOffset = 0, winEndOffset = 0, virtScrollRaf = 0, forcedPinNode = null, suppressRowHeightSync = false;
 let anchor = null, cursor = null, hist = [], hi = -1, tm = null, dragSet = null, menuT = [];
 // The empty placeholder bullet shown when a view has no children is only a typing target. It must never become data:
 // it is left out of every snapshot and of localStorage (replacer below), removed again when the user leaves that view without typing,
@@ -1476,8 +1525,10 @@ function realChildren(node) {
 // A transient typing row is only a placeholder until its owner gains real content.
 function discardUnusedPlaceholder(owner) {
   if (phOwner !== owner || realChildren(owner).length) return;
+  idMap.delete(phNode.id);
   owner.children.length = 0;
   phNode = phOwner = null;
+  invalidateVis();
 }
 function canMarkSpacer(node) {
   return node.kind !== 'spacer' && !node.photos && !realChildren(node).length && !node.text.includes('\n') && /^[\s\u200b]*$/u.test(node.text);
@@ -1646,7 +1697,7 @@ function reportSaveFailure() {
 function flushSave(value, rootJson) {
   if (migrationFailed) return;
   try {
-    if (rootJson === undefined) { rootJson = serializeRoot(); latestRootJson = rootJson; }
+    if (rootJson === undefined) rootJson = latestRootJson ?? (latestRootJson = serializeRoot());
     if (value === undefined) value = assembleSnap(rootJson, false);
     if(loadedPresentationSnapshot!==null){if(value===loadedPresentationSnapshot)return;loadedPresentationSnapshot=null;}
     if (saveBlocked) {
@@ -1661,11 +1712,11 @@ function flushSave(value, rootJson) {
   }
 }
 function save(typing, scrollNodeId) {
+  markTreeMutated();
   if (zoom !== root && headControls) updateChevron(headControls.arrow, zoom);
   depthController?.reconcile();
-  const rootJson = serializeRoot();
-  latestRootJson = rootJson;
-  if(adjustment?.writing){if(!adjustmentSaveTimer)adjustmentSaveTimer=setTimeout(()=>{adjustmentSaveTimer=null;latestRootJson=null;flushSave();},50);}else flushSave(assembleSnap(rootJson, false), rootJson);
+  const rootJson = latestRootJson ?? (latestRootJson = serializeRoot());
+  if(adjustment?.writing){if(!adjustmentSaveTimer)adjustmentSaveTimer=setTimeout(()=>{adjustmentSaveTimer=null;flushSave();},50);}else flushSave(assembleSnap(rootJson, false), rootJson);
   if (typing) { typingSnapshot = assembleSnap(rootJson, true); clearTimeout(tm); tm = setTimeout(record, 500); } else record(assembleSnap(rootJson, true), false, scrollNodeId);
   schedulePublication();
 }
@@ -1676,12 +1727,13 @@ function restore(i, scrollNodeId) {
   if (viewOnly) blurOutlineText();
   // Search state is keyed by node objects, and undo/redo rebuilds every node: carry it over by id so bullets typed during a search stay visible.
   const keepIds = [...sKeep].map(n => n.id), overIds = [...sOver].map(([n, v]) => [n.id, v]);
-  root = updateUidFromTree(d.root); latestRootJson = null; zoom = find(root, d.zoom) || root; sel.clear();
+  root = updateUidFromTree(d.root); zoom = find(root, d.zoom) || root; sel.clear();
   restoreTopicViews(d.topicViews);
   focusVisits.length = 0;
   for (const {id, expansion} of d.focusViews ?? []) focusVisits.push({id, expansion:new Map(expansion)});
   sKeep.clear(); keepIds.forEach(id => { const n = find(root, id); if (n) sKeep.add(n); });
   sOver.clear(); overIds.forEach(([id, v]) => { const n = find(root, id); if (n) sOver.set(n, v); });
+  invalidateVis();
   const a = viewOnly || ipadToolbarHistoryNoFocus || historyHost && !visibleHost() ? null : ownedActiveElement();
   const focusId = a?.dataset?.id ? +a.dataset.id : null;
   render(focusId, undefined, {anchorId:scrollNodeId, restoringHistory:true});
@@ -1715,8 +1767,20 @@ function parseOutline(text) {
 
 // V1.1 description interchange: validate the complete document before allocating IDs.
 function buildPar(n, nodes) {
-  nodes?.set(n.id, n);
-  n.children.forEach(c => { par.set(c, n); buildPar(c, nodes); });
+  if (n === root) idMap.clear();
+  const stack = [n];
+  while (stack.length) {
+    const cur = stack.pop();
+    idMap.set(cur.id, cur);
+    nodes?.set(cur.id, cur);
+    const kids = cur.children;
+    for (let i = kids.length - 1; i >= 0; i--) {
+      const c = kids[i];
+      par.set(c, cur);
+      stack.push(c);
+    }
+  }
+  invalidateVis();
 }
 // Search state. While a search is active the outline is a filtered, temporary view: n.open is never touched there,
 // so ending the search brings back the real expand/collapse state exactly as it was.
@@ -1727,28 +1791,83 @@ const sShown = new Set(), sAnc = new Set(), sKeep = new Set(), sOver = new Map()
 const searching = () => !!sq;
 function computeSets() {
   sShown.clear(); sAnc.clear(); const ql = sq.toLowerCase();
-  const w = n => { let any = false; for (const c of topicChildren(n)) { const sub = w(c); if (sub) sAnc.add(c); if (sub || sKeep.has(c) || c.text.toLowerCase().includes(ql)) { sShown.add(c); any = true; } } return any; };
-  w(zoom);
+  const order = [], stack = [zoom];
+  while (stack.length) {
+    const cur = stack.pop();
+    order.push(cur);
+    const kids = topicChildren(cur);
+    for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+  }
+  for (let i = order.length - 1; i >= 1; i--) {
+    const c = order[i], sub = sAnc.has(c);
+    if (sub || sKeep.has(c) || c.text.toLowerCase().includes(ql)) {
+      sShown.add(c);
+      const p = par.get(c);
+      if (p) sAnc.add(p);
+    }
+  }
+  invalidateVis();
 }
 const isOpen = n => searching() ? (sOver.has(n) ? sOver.get(n) : n === zoom || sAnc.has(n)) : viewOpen(n);
-const setNodeOpen = (n, o) => { const before = isOpen(n), transient = searching(); if(n.children.length&&before!==o)depthController?.invalidate(); if (searching()) sOver.set(n, o); else writeViewOpen(n, o); observeToggle(n, before, isOpen(n), transient); };
+const setNodeOpen = (n, o) => { const before = isOpen(n), transient = searching(); if(n.children.length&&before!==o)depthController?.invalidate(); if (searching()) { sOver.set(n, o); invalidateVis(); } else writeViewOpen(n, o); observeToggle(n, before, isOpen(n), transient); };
 function shownKids(n) {
   const children = topicChildren(n);
   if (!searching()) return isHome(n) || viewOpen(n) || (n === zoom && !realChildren(n).length) ? children : [];
   if (!isOpen(n)) return [];
   return n !== zoom && sOver.get(n) === true ? children : children.filter(c => sShown.has(c));
 }
-function vis() { const o = []; (function w(n) { for (const c of shownKids(n)) { o.push(c); w(c); } })(zoom); return o; }
+function ensureVis() {
+  if (visCache && visVersion === stateVersion) return visCache;
+  const nodes = [], indexMap = new Map(), rawDepths = [], rawEnd = [];
+  const top = shownKids(zoom), stack = [];
+  for (let i = top.length - 1; i >= 0; i--) stack.push(top[i], 0, -1);
+  while (stack.length) {
+    const exitIdx = stack.pop(), d = stack.pop(), n = stack.pop();
+    if (exitIdx >= 0) { rawEnd[exitIdx] = nodes.length; continue; }
+    const idx = nodes.length;
+    nodes.push(n);
+    indexMap.set(n, idx);
+    rawDepths.push(d);
+    rawEnd.push(0);
+    const kids = shownKids(n);
+    if (kids.length) {
+      stack.push(null, 0, idx);
+      for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i], d + 1, -1);
+    } else rawEnd[idx] = idx + 1;
+  }
+  visNodes = nodes;
+  visIndexMap = indexMap;
+  visDepths = Uint16Array.from(rawDepths);
+  visSubtreeEnd = Uint32Array.from(rawEnd);
+  visVersion = stateVersion;
+  return visCache = { nodes, indexMap, depths: visDepths, subtreeEnd: visSubtreeEnd };
+}
+function vis() { return ensureVis().nodes; }
 function adjacentVisibleNode(n, direction) {
-  const nodes = vis(), index = nodes.indexOf(n);
-  return index < 0 ? undefined : nodes[index + direction];
+  const { nodes, indexMap } = ensureVis(), index = indexMap.get(n);
+  return index === undefined ? undefined : nodes[index + direction];
 }
 const esc = x => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 // Backdrop markup for the textarea: same text, transparent, with the matches wrapped in <mark>. The trailing newline keeps a last empty line's height.
 const el = (t, c) => { const e = document.createElement(t); if (c) e.className = c; return e; };
 // Height is measured before the web font loads, so it is re-measured once fonts are ready (see the end of the script).
 // scrollTop is reset because a leftover internal scroll offset shifts the caret upward and clips it on an empty bullet.
-const measuredHeights = new Map();
+const measuredHeights = new Map(), singleLineHeights = new Map();
+let measureCtx = null, lastMeasureFont = '', baseFontFamily = '';
+function getBaseFontFamily() {
+  if (!baseFontFamily && container.isConnected) baseFontFamily = getComputedStyle(container).fontFamily || 'sans-serif';
+  return baseFontFamily || 'sans-serif';
+}
+function canProveSingleLine(t, availWidth, fontSpec) {
+  const val = t.value;
+  if (val.includes('\n') || availWidth <= 40) return false;
+  const sample = val.length ? val : t.placeholder;
+  if (!sample) return true;
+  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+  if (!measureCtx) return false;
+  if (lastMeasureFont !== fontSpec) { measureCtx.font = fontSpec; lastMeasureFont = fontSpec; }
+  return measureCtx.measureText(sample).width <= availWidth - 12;
+}
 function putMeasuredHeight(key, h) {
   if (measuredHeights.has(key)) measuredHeights.delete(key);
   else if (measuredHeights.size >= 10000) {
@@ -1770,33 +1889,255 @@ function textareaCacheKey(t) {
     (tw?.classList.contains('has-description') ? 4 : 0);
   return `${containerWidth}|${plainText ? 1 : 0}|${textLevel}|${visualDepth}|${presFlags}|${role}|${t.value}`;
 }
+function putExactRowHeight(key, h) {
+  if (exactRowHeights.has(key)) exactRowHeights.delete(key);
+  else if (exactRowHeights.size >= 15000) {
+    let n = 0;
+    for (const k of exactRowHeights.keys()) { exactRowHeights.delete(k); if (++n >= 3750) break; }
+  }
+  exactRowHeights.set(key, h);
+}
+function rowHeightCacheKey(node, depth, treeWidth) {
+  const hasSize = (node.mapSize ?? 1) !== 1 ? 1 : 0;
+  const hasChildRow = node.childrenInRow === true ? 2 : 0;
+  const hasDesc = splitNodeText(node.text, node.titleLineCount).hasDescription ? 4 : 0;
+  const presFlags = hasSize | hasChildRow | hasDesc | (node.kind === 'spacer' ? 8 : 0);
+  return `${treeWidth}|${plainText ? 1 : 0}|${isHome() ? 'h' : 'f'}|${depth}|${presFlags}|${node.photos?.length || 0}|${node.titleLineCount || 1}|${node.text}`;
+}
+function recomputePrefixY() {
+  const m = rowHeights.length;
+  if (!prefixY || prefixY.length !== m + 1) prefixY = new Float64Array(m + 1);
+  prefixY[0] = 0;
+  for (let i = 0; i < m; i++) prefixY[i + 1] = prefixY[i] + rowHeights[i];
+}
+function indexAtY(y) {
+  const m = rowHeights.length;
+  if (!m || y <= 0) return 0;
+  if (y >= prefixY[m]) return m - 1;
+  let lo = 0, hi = m - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1;
+    if (prefixY[mid] <= y) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+function treeLayoutMetrics(treeW) {
+  const hostW = container.clientWidth || treeW;
+  const narrow = hostW > 0 && hostW <= 700;
+  const gut = hostW > 1040 ? Math.max(14, (hostW - 1040) / 2) : 14;
+  const gutterPad = narrow ? (ipadSafari ? 80 : 56) : 88;
+  const homeMode = isHome();
+  const sheetPadLeft = gut + gutterPad + (homeMode ? 0 : -22 + (narrow ? 8 : 0));
+  const sheetStyle = treeW > 0 && treeEl.isConnected ? getComputedStyle(treeEl) : null;
+  const sheetPadRight = sheetStyle ? (parseFloat(sheetStyle.paddingRight) || 12) : 12;
+  const kidsStep = ipadSafari ? 48 : 32;
+  const fontFam = treeW > 0 ? getBaseFontFamily() : 'sans-serif';
+  return { homeMode, sheetPadLeft, sheetPadRight, kidsStep, fontFam };
+}
+function estimateRowHeight(node, depth, treeWidth, metrics) {
+  if (treeWidth > 0) {
+    const cached = exactRowHeights.get(rowHeightCacheKey(node, depth, treeWidth));
+    if (cached !== undefined) return cached;
+  }
+  const homeMode = metrics ? metrics.homeMode : isHome();
+  const rawLevel = Math.min(REGULAR_LEVEL, homeMode ? depth : depth + 1);
+  const style = levelStyle(rawLevel);
+  const bh = parseFloat(style['--bh']) || 28;
+  const lh = parseFloat(style['--lh']) || 22;
+  const rowPadBlock = ipadSafari ? 2 * (bh * 0.075) : 0;
+  const hasSize = (node.mapSize ?? 1) !== 1 ? 1 : 0;
+  const hasChildRow = node.childrenInRow === true ? 2 : 0;
+  const parts = splitNodeText(node.text, node.titleLineCount);
+  const hasDesc = parts.hasDescription ? 1 : 0;
+  const m = metrics || treeLayoutMetrics(treeWidth);
+  const twWidth = Math.max(42, treeWidth - m.sheetPadLeft - m.sheetPadRight - depth * m.kidsStep - 22);
+  if (node.photos?.length) {
+    const badgeReserve = (hasSize || hasChildRow ? 3 : 0) + (hasSize ? 58 : 0) + (hasChildRow ? 28 : 0);
+    const groupW = Math.max(40, twWidth - badgeReserve - 16);
+    let rows = 1, curW = 0;
+    for (let i = 0; i < node.photos.length; i++) {
+      const p = node.photos[i];
+      const tileW = Math.min(groupW, Math.min(160, 80 * p.width / p.height));
+      if (i > 0 && curW + 8 + tileW > groupW + 0.5) { rows++; curW = tileW; }
+      else curW += (i > 0 ? 8 : 0) + tileW;
+    }
+    return Math.max(bh, rows * 80 + (rows - 1) * 8 + 8) + rowPadBlock;
+  }
+  const textLevel = rawLevel + (homeMode ? 'h' : 'f');
+  const titleBadgeReserve = (hasSize || hasChildRow ? 3 : 0) + (hasSize ? 58 : 0) + (hasChildRow ? 28 : 0);
+  const titleAvail = Math.max(34, twWidth - titleBadgeReserve - 8);
+  const fs = !plainText && rawLevel === 0 ? 28 : 16;
+  const fw = (plainText ? rawLevel === 0 && !homeMode : rawLevel < REGULAR_LEVEL) ? 600 : 400;
+  const titleFont = `${fw} ${fs}px ${m.fontFam}`;
+  const titleSample = parts.title || (node.kind === 'spacer' ? 'Spacer' : '');
+  if (!hasDesc && !parts.title.includes('\n')) {
+    const singleProbe = { value: parts.title, placeholder: node.kind === 'spacer' ? 'Spacer' : '' };
+    if (treeWidth <= 0 || canProveSingleLine(singleProbe, titleAvail, titleFont)) {
+      const slh = singleLineHeights.get(`${plainText ? 1 : 0}|${textLevel}|0|title`);
+      return (slh !== undefined ? parseFloat(slh) : bh) + rowPadBlock;
+    }
+  }
+  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+  let titleLines = 0;
+  const hardTitle = (titleSample || '').split('\n');
+  if (measureCtx && lastMeasureFont !== titleFont) { measureCtx.font = titleFont; lastMeasureFont = titleFont; }
+  const wrapDenom = Math.max(60, titleAvail);
+  for (let i = 0; i < hardTitle.length; i++) {
+    const line = hardTitle[i];
+    titleLines += line && measureCtx ? Math.max(1, Math.ceil(measureCtx.measureText(line).width / wrapDenom)) : 1;
+  }
+  const titleH = Math.max(hasDesc ? lh + 3 : bh, titleLines * lh + (hasDesc ? 3 : 6));
+  if (!hasDesc) return titleH + rowPadBlock;
+  const descAvail = Math.max(34, twWidth - (hasSize ? 58 : 0) - 8);
+  const descFont = `400 16px ${m.fontFam}`;
+  if (measureCtx && lastMeasureFont !== descFont) { measureCtx.font = descFont; lastMeasureFont = descFont; }
+  const descWrapDenom = Math.max(60, descAvail);
+  const hardDesc = parts.description.split('\n');
+  let descLines = 0;
+  for (let i = 0; i < hardDesc.length; i++) {
+    const line = hardDesc[i];
+    descLines += line && measureCtx ? Math.max(1, Math.ceil(measureCtx.measureText(line).width / descWrapDenom)) : 1;
+  }
+  const descH = Math.max(25, descLines * 22 + 3);
+  return titleH + descH + rowPadBlock;
+}
+function rebuildHeightModel() {
+  const { nodes, depths } = ensureVis(), m = nodes.length;
+  const treeW = treeEl.clientWidth || 0;
+  const metrics = treeLayoutMetrics(treeW);
+  rowHeights = new Float64Array(m);
+  for (let i = 0; i < m; i++) rowHeights[i] = estimateRowHeight(nodes[i], depths[i], treeW, metrics);
+  recomputePrefixY();
+}
+function refreshMountedSpacers(containerEl = treeEl, childNodes = shownKids(zoom)) {
+  const { indexMap, subtreeEnd } = ensureVis();
+  let domCursor = 0, spacerHeight = 0;
+  for (let i = 0; i < childNodes.length; i++) {
+    const c = childNodes[i], s = indexMap.get(c);
+    if (s === undefined) continue;
+    const e = subtreeEnd[s], wrap = mountedWraps.get(c);
+    if (!wrap || wrap.parentElement !== containerEl) {
+      spacerHeight += prefixY[e] - prefixY[s];
+      continue;
+    }
+    if (spacerHeight > 0) {
+      const cur = containerEl.children[domCursor];
+      if (cur?.classList.contains('virt-spacer')) {
+        cur.style.height = spacerHeight + 'px';
+        domCursor++;
+      }
+      spacerHeight = 0;
+    }
+    if (containerEl.children[domCursor] === wrap) domCursor++;
+    const kidsEl = wrap.querySelector(':scope > .kids');
+    if (kidsEl && !wrap._fullyMounted) refreshMountedSpacers(kidsEl, shownKids(c));
+  }
+  if (spacerHeight > 0) {
+    const cur = containerEl.children[domCursor];
+    if (cur?.classList.contains('virt-spacer')) cur.style.height = spacerHeight + 'px';
+  }
+}
+function syncSingleMountedRowHeight(node) {
+  if (suppressRowHeightSync || !node || node === zoom) return;
+  const rowEl = els.get(node);
+  if (!rowEl?.isConnected) return;
+  const treeW = treeEl.clientWidth;
+  if (treeW <= 0) return;
+  const { indexMap, depths } = ensureVis(), idx = indexMap.get(node);
+  if (idx === undefined || idx >= rowHeights.length) return;
+  const actualH = rowEl.offsetHeight;
+  if (actualH <= 0) return;
+  putExactRowHeight(rowHeightCacheKey(node, depths[idx], treeW), actualH);
+  if (Math.abs(actualH - rowHeights[idx]) >= 0.5) {
+    rowHeights[idx] = actualH;
+    recomputePrefixY();
+    refreshMountedSpacers();
+  }
+}
 const setEditorHeight = (t,height) => { t.style.height=height; if(t.dataset.role==='title')t.parentElement.style.setProperty('--map-size-title-height',height); };
 const fit = t => {
   t.style.height = 'auto';
   const sh = t.scrollHeight, h = sh + 'px';
   setEditorHeight(t, h);
   t.scrollTop = 0;
-  if (sh > 0 && t.isConnected && treeEl.clientWidth > 0 && !t.closest('.photo-row')) putMeasuredHeight(textareaCacheKey(t), h);
+  if (sh > 0 && t.isConnected && treeEl.clientWidth > 0 && !t.closest('.photo-row')) {
+    putMeasuredHeight(textareaCacheKey(t), h);
+    if (!suppressRowHeightSync) {
+      const tw = t.dataset.role === 'description' ? t.parentElement?.parentElement : t.parentElement;
+      const binding = tw?._nodeEditor;
+      if (binding && !binding.head) syncSingleMountedRowHeight(binding.getNode());
+    }
+  }
 };
 function batchFitTextareas(list) {
   const arr = Array.isArray(list) ? list : Array.from(list);
   if (!arr.length) return;
-  const active = document.activeElement, canCache = treeEl.clientWidth > 0;
-  const misses = [], missKeys = [];
+  const active = document.activeElement, treeW = treeEl.clientWidth, canCache = treeW > 0;
+  const hostW = canCache ? container.clientWidth : 0;
+  const narrow = hostW > 0 && hostW <= 700;
+  const gut = hostW > 1040 ? Math.max(14, (hostW - 1040) / 2) : 14;
+  const gutterPad = narrow ? (ipadSafari ? 80 : 56) : 88;
+  const homeMode = isHome();
+  const sheetPadLeft = gut + gutterPad + (homeMode ? 0 : -22 + (narrow ? 8 : 0));
+  const sheetStyle = canCache ? getComputedStyle(treeEl) : null;
+  const sheetPadRight = sheetStyle ? (parseFloat(sheetStyle.paddingRight) || 12) : 12;
+  const headW = headEl.clientWidth;
+  const headStyle = headW > 0 ? getComputedStyle(headEl) : null;
+  const headPadH = headStyle ? (parseFloat(headStyle.paddingLeft) || 0) + (parseFloat(headStyle.paddingRight) || 12) : 0;
+  const kidsStep = ipadSafari ? 48 : 32;
+  const fontFam = canCache ? getBaseFontFamily() : 'sans-serif';
+  const misses = [], missKeys = [], missSingleStyles = [];
   for (let i = 0; i < arr.length; i++) {
     const t = arr[i];
     if (t.closest('.photo-row')) continue;
-    const key = canCache ? textareaCacheKey(t) : null;
-    if (canCache && t !== active) {
-      const cached = measuredHeights.get(key);
-      if (cached !== undefined) {
-        setEditorHeight(t, cached);
-        t.scrollTop = 0;
-        continue;
+    const role = t.dataset.role || 'title';
+    const tw = role === 'description' ? t.parentElement?.parentElement : t.parentElement;
+    const parent = tw?.parentElement;
+    const isHead = parent === headEl;
+    const containerWidth = isHead ? headW : treeW;
+    const rawLevel = isHead ? 0 : Number(parent?.dataset?.textLevel ?? REGULAR_LEVEL);
+    const textLevel = isHead ? 'head' : rawLevel + (homeMode ? 'h' : 'f');
+    const visualDepth = isHead ? 0 : (parent?.parentElement?._depth ?? 0);
+    const hasSize = tw?.classList.contains('map-size-active') ? 1 : 0;
+    const hasChildRow = tw?.classList.contains('map-child-row-active') ? 2 : 0;
+    const hasDesc = tw?.classList.contains('has-description') ? 4 : 0;
+    const presFlags = hasSize | hasChildRow | hasDesc;
+    const key = canCache && containerWidth > 0 ? `${containerWidth}|${plainText ? 1 : 0}|${textLevel}|${visualDepth}|${presFlags}|${role}|${t.value}` : null;
+    let singleStyle = null;
+    if (key !== null && t !== active) {
+      const styleKey = `${plainText ? 1 : 0}|${textLevel}|${hasDesc ? 1 : 0}|${role}`;
+      const badgeReserve = role === 'description'
+        ? (hasSize ? 58 : 0)
+        : ((hasSize || hasChildRow ? 3 : 0) + (hasSize ? 58 : 0) + (hasChildRow ? 28 : 0));
+      const twWidth = isHead
+        ? headW - headPadH
+        : treeW - sheetPadLeft - sheetPadRight - visualDepth * kidsStep - 22;
+      const availWidth = twWidth - badgeReserve - 8;
+      const effLevel = role === 'description' ? REGULAR_LEVEL : rawLevel;
+      const fs = !plainText && effLevel === 0 ? 28 : 16;
+      const fw = (plainText ? effLevel === 0 && !homeMode : effLevel < REGULAR_LEVEL) ? 600 : 400;
+      const fontSpec = `${fw} ${fs}px ${fontFam}`;
+      if (canProveSingleLine(t, availWidth, fontSpec)) {
+        const slh = singleLineHeights.get(styleKey);
+        if (slh !== undefined) {
+          setEditorHeight(t, slh);
+          t.scrollTop = 0;
+          continue;
+        }
+        singleStyle = styleKey;
+      } else {
+        const cached = measuredHeights.get(key);
+        if (cached !== undefined) {
+          setEditorHeight(t, cached);
+          t.scrollTop = 0;
+          continue;
+        }
       }
     }
     misses.push(t);
     missKeys.push(key);
+    missSingleStyles.push(singleStyle);
   }
   if (!misses.length) return;
   for (let i = 0; i < misses.length; i++) misses[i].style.height = 'auto';
@@ -1806,7 +2147,10 @@ function batchFitTextareas(list) {
     const t = misses[i], sh = heights[i], h = sh + 'px';
     setEditorHeight(t, h);
     t.scrollTop = 0;
-    if (canCache && sh > 0 && t.isConnected) putMeasuredHeight(missKeys[i], h);
+    if (canCache && sh > 0 && t.isConnected && missKeys[i] !== null) {
+      if (missSingleStyles[i]) singleLineHeights.set(missSingleStyles[i], h);
+      putMeasuredHeight(missKeys[i], h);
+    }
   }
 }
 
@@ -1823,6 +2167,7 @@ function levelStyle(level) {
 }
 function setLevel(e, level) {
   if (level < REGULAR_LEVEL) e.dataset.textLevel = level;
+  else delete e.dataset.textLevel;
   Object.entries(levelStyle(level)).forEach(([k, v]) => e.style.setProperty(k, v));
 }
 
@@ -1893,8 +2238,11 @@ function updateBadge(host,n){
 }
 function updateEditorBadge(binding,node){
   if(binding&&updateBadge(binding.host,node)){
-    fit(binding.title);
-    if(binding.description)fit(binding.description);
+    if(node.photos){if(!binding.head)syncSingleMountedRowHeight(node);}
+    else{
+      fit(binding.title);
+      if(binding.description)fit(binding.description);
+    }
   }
 }
 function focusEditor(binding, pos, preventScroll = false) {
@@ -1933,7 +2281,7 @@ function bindField(binding, t) {
     if (t.dataset.role === 'description') parts.description = t.value; else parts.title = t.value;
     if(n.kind==='spacer'&&(composing||historyComposing))return n;
     if (parts.title || parts.hasDescription) openPlaceholderOwner(n);
-    setNodeText(n,parts); if(!composing&&!historyComposing&&n.text!=='')clearSpacerKind(n); if (searching() && !binding.head) sKeep.add(n);
+    setNodeText(n,parts); if(!composing&&!historyComposing&&n.text!=='')clearSpacerKind(n); if (searching() && !binding.head) { sKeep.add(n); invalidateVis(); }
     return n;
   };
   listen(t, 'compositionstart', () => { composing = true; soft = false; });
@@ -2070,10 +2418,26 @@ function bindNodeEditor(host, n, head = false, title = null) {
 
 // Redraws everything. DO NOT add automatic caret restoration here (rejected). Callers pass focusId when they want a bullet focused.
 // Every same-view redraw uses the old DOM, even when history has replaced the node objects.
+function mountedRowsInOrder() {
+  if (!els.size) return [];
+  const { indexMap } = ensureVis(), entries = [];
+  for (const [node, row] of els) {
+    if (!row.isConnected) continue;
+    entries.push([node, row, indexMap.get(node) ?? 0]);
+  }
+  entries.sort((a, b) => a[2] - b[2]);
+  return entries;
+}
 function keepSheetPosition(update, anchorId, fallbackToTop = false) {
   const scope = zoom.id, scroll = treeEl.scrollTop, bounds = treeEl.getBoundingClientRect();
   if (!bounds.height || !els.size) { update(); return; }
-  const rows = [...els], anchors = [];
+  const rows = mountedRowsInOrder(), anchors = [];
+  const prevAncestors = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const node = rows[i][0], chain = [];
+    for (let p = par.get(node); p && p !== zoom; p = par.get(p)) chain.push(p.id);
+    prevAncestors.set(node.id, chain);
+  }
   let start = 0, end = rows.length;
   while (start < end) {
     const middle = (start + end) >>> 1;
@@ -2101,25 +2465,53 @@ function keepSheetPosition(update, anchorId, fallbackToTop = false) {
   if (zoom.id !== scope) return;
   const top = treeEl.getBoundingClientRect().top;
   function restoreAnchor([id, offset = 0]) {
-    const row = treeEl.querySelector(`.node[data-id="${id}"] > .row`);
+    const node = find(root, id);
+    if (!node) return false;
+    const { indexMap } = ensureVis(), idx = indexMap.get(node);
+    if (idx === undefined) return false;
+    if (!els.has(node)) {
+      treeEl.scrollTop = Math.max(0, prefixY[idx] - offset);
+      syncVirtualWindow();
+    }
+    const row = els.get(node);
     if (!row) return false;
-    treeEl.scrollTop += row.getBoundingClientRect().top - top - offset;
+    const delta = row.getBoundingClientRect().top - top - offset;
+    if (Math.abs(delta) >= 0.5) {
+      treeEl.scrollTop += delta;
+      syncVirtualWindow();
+    }
     return true;
   }
   if ((preferred && restoreAnchor(preferred)) || anchors.some(restoreAnchor)) return;
   // A whole screen of children can disappear. Return to their branch or the nearest surviving row.
   if (first >= 0 && !fallbackToTop) {
-    const remaining = new Set([...els.keys()].map(node => node.id));
-    for (let group = rows[first][1].parentElement.parentElement?.closest('.node'); group;
-         group = group.parentElement?.closest('.node')) {
-      const id = +group.dataset.id;
-      if (remaining.has(id) && restoreAnchor([id])) return;
+    const { nodes: vNodes, indexMap } = ensureVis();
+    const firstId = rows[first][0].id;
+    const firstNodeNow = find(root, firstId);
+    if (firstNodeNow) {
+      for (let p = par.get(firstNodeNow); p && p !== zoom; p = par.get(p)) {
+        if (indexMap.has(p) && restoreAnchor([p.id])) return;
+      }
     }
-    const neighbor = rows.slice(after).find(([node]) => remaining.has(node.id)) ??
-      rows.slice(0, first).findLast(([node]) => remaining.has(node.id));
-    if (neighbor && restoreAnchor([neighbor[0].id])) return;
+    for (const ancId of prevAncestors.get(firstId) || []) {
+      const ancNode = find(root, ancId);
+      if (ancNode && indexMap.has(ancNode) && restoreAnchor([ancId])) return;
+    }
+    for (let i = after; i < rows.length; i++) {
+      const cand = find(root, rows[i][0].id);
+      if (cand && indexMap.has(cand) && restoreAnchor([cand.id])) return;
+    }
+    for (let i = first - 1; i >= 0; i--) {
+      const cand = find(root, rows[i][0].id);
+      if (cand && indexMap.has(cand) && restoreAnchor([cand.id])) return;
+    }
+    if (vNodes.length) {
+      const nearIdx = Math.min(vNodes.length - 1, indexAtY(scroll));
+      if (restoreAnchor([vNodes[nearIdx].id])) return;
+    }
   }
   treeEl.scrollTop = fallbackToTop ? 0 : scroll;
+  syncVirtualWindow();
 }
 
 let renderedZoomId;
@@ -2136,6 +2528,14 @@ function render(focusId, pos, {anchorId, restoringHistory = false, keepPosition 
   if (sameView && !restoringHistory) revealFocusedField(field);
 }
 
+function clearMountedTree() {
+  if (virtScrollRaf) { cancelAnimationFrame(virtScrollRaf); virtScrollRaf = 0; }
+  removePhotoPreviews(treeEl);
+  for (const wrap of mountedWraps.values()) cleanDomTree(wrap);
+  mountedWraps.clear();
+  els.clear();
+  treeEl.innerHTML = '';
+}
 function drawOutline(scrollNodeId) {
   ensureSubjectHome();
   const nodes = zoom !== root || focusVisits.length ? new Map() : null;
@@ -2146,21 +2546,22 @@ function drawOutline(scrollNodeId) {
   // The empty placeholder bullet must exist before the parent map is built; otherwise it has no parent,
   // and Enter, Tab, paste and Backspace all fail on it until some later redraw.
   if (phNode && phOwner !== zoom) {
-    if (!phNode.text && !phNode.children.length && phOwner.children.length === 1 && phOwner.children[0] === phNode) { phOwner.children.length = 0; par.delete(phNode); }
+    if (!phNode.text && !phNode.children.length && phOwner.children.length === 1 && phOwner.children[0] === phNode) { idMap.delete(phNode.id); phOwner.children.length = 0; par.delete(phNode); }
     phNode = phOwner = null;
   }
   if (!zoom.children.length && !zoom.photos) { phNode = mk(); phOwner = zoom; zoom.children.push(phNode); par.set(phNode, zoom); }
+  invalidateVis();
   // Drop selection / anchor entries that are gone or outside the current view; a stale selection used to swallow Enter, Delete and Tab.
   for (const n of [...sel]) { let x = n; while (x && x !== zoom) x = par.get(x); if (!x || !inTopicView(n)) sel.delete(n); }
   if (anchor && !par.has(anchor)) anchor = null; if (cursor && !par.has(cursor)) cursor = null;
-  els.clear(); removePhotoPreviews(treeEl); treeEl.innerHTML = '';
+  clearMountedTree();
   if (searching()) computeSets();
-  const children = shownKids(zoom);
   if (!isHome() && !isOpen(zoom) && realChildren(zoom).length) { sel.clear(); anchor = cursor = null; }
-  children.forEach(c => treeEl.appendChild(row(c, false, 0)));
+  head();
+  rebuildHeightModel();
   if (searching() && !sShown.size) { const m = el('div', 'nomatch'); m.textContent = 'No matches'; treeEl.appendChild(m); }
-  batchFitTextareas(treeEl.querySelectorAll('textarea[data-id]'));
-  crumbs(); head(); save(false, scrollNodeId);
+  else syncVirtualWindow({ structureChanged: true });
+  crumbs(); save(false, scrollNodeId);
 }
 // Big title for the bullet you zoomed into (hidden at Home). It edits that bullet's text.
 const titleEl = container.querySelector('#ol-title'), headEl = container.querySelector('#ol-head');
@@ -2187,9 +2588,27 @@ function head() {
   } else refreshNodeEditor(headBinding);
 }
 const toFirst = () => { const c = topicView()?.active ? shownKids(zoom)[0] : zoom.children[0]; if (c) focusNode(c.id, 0); };
+function ensureNodeMounted(n, preventScroll = false, alignRatio = 0.35) {
+  if (!n || n === zoom || els.has(n)) return;
+  const idx = ensureVis().indexMap.get(n);
+  if (idx === undefined) return;
+  if (!preventScroll) {
+    treeEl.scrollTop = Math.max(0, prefixY[idx] - Math.max(40, treeEl.clientHeight * alignRatio));
+    syncVirtualWindow();
+  } else {
+    forcedPinNode = n;
+    syncVirtualWindow();
+  }
+}
 function focusNode(id, pos, preventScroll = false) {
-  const n = find(root, +id), r = n && els.get(n), host = r && r.querySelector('.tw');
-  if (host && host._nodeEditor) return focusEditor(host._nodeEditor, pos, preventScroll);
+  const n = find(root, +id);
+  if (!n) return;
+  if (!els.has(n)) ensureNodeMounted(n, preventScroll, 0.35);
+  const r = els.get(n), host = r && r.querySelector('.tw');
+  let field;
+  if (host && host._nodeEditor) field = focusEditor(host._nodeEditor, pos, preventScroll);
+  if (forcedPinNode === n) forcedPinNode = null;
+  return field;
 }
 function revealFocusedField(field, onlyWhenHidden = false) {
   if (!field) return;
@@ -2215,6 +2634,7 @@ function navigate(n, prepared = false) {
   zoom = n;
   // Search-only toggles belong to the view where they were made.
   sOver.clear();
+  invalidateVis();
   render();
 }
 const FOCUS_MOTION = {duration:180, easing:'ease-out', id:'outliner-focus'};
@@ -2273,7 +2693,7 @@ function captureFocusMotion(n, row) {
   layer.inert = true;
   layer.setAttribute('aria-hidden', 'true');
   Object.assign(layer.style, {left:clip.left + 'px', top:clip.top + 'px', width:clip.width + 'px', height:clip.height + 'px'});
-  const rows = [...els];
+  const rows = mountedRowsInOrder();
   // Rows are in visual order. Skip the scrolled-off prefix before measuring or copying visible rows.
   let start = 0, end = rows.length;
   while (start < end) {
@@ -2300,7 +2720,7 @@ function navigateFromBullet(n, row) {
   navigate(n);
   if (zoom !== n) return;
   // A bullet opens a new list. Start at its first child even when the source sheet was scrolled.
-  treeEl.scrollTop = 0;
+  if (treeEl.scrollTop !== 0) { treeEl.scrollTop = 0; syncVirtualWindow(); }
   if (!capture) return;
   const {origin, layer, positions} = capture;
   const state = focusMotion = {layer, animations:[], geometry:focusGeometry()};
@@ -2309,7 +2729,7 @@ function navigateFromBullet(n, row) {
   const heading = headBinding.host;
   // Use the title as the alignment point, and carry its controls with it.
   const targets = [[heading, origin, (n.photos ? heading : titleEl).getBoundingClientRect()]];
-  for (const [node, item] of els) {
+  for (const [node, item] of mountedRowsInOrder()) {
     const rect = item.getBoundingClientRect();
     if (rect.top >= clip.bottom) break;
     if (rect.bottom > clip.top) targets.push([item, positions.get(node.id), rect]);
@@ -2360,7 +2780,7 @@ function revealNode(id, photoId, holdUntil) {
   const moved = scope !== zoom;
   if (moved) {
     blurOutlineText(); record(); depthController?.invalidate();
-    enterFocus(scope); zoom = scope; sOver.clear();
+    enterFocus(scope); zoom = scope; sOver.clear(); invalidateVis();
     if (searching()) computeSets();
   }
   let changed = moved || hiddenTopic;
@@ -2379,6 +2799,7 @@ function revealNode(id, photoId, holdUntil) {
     }
   }
   if (changed || filtered) render(undefined, undefined, {keepPosition:false});
+  if (node !== zoom && !els.has(node)) ensureNodeMounted(node, false, 0.4);
   const row = node === zoom ? headEl : els.get(node);
   const target = photoId === undefined ? row :
     row?.querySelectorAll('.photo-thumb')[photoIndex];
@@ -2463,68 +2884,23 @@ function updateChevron(arrow, node) {
   else arrow.removeAttribute('aria-expanded');
 }
 const canReconcileOpenDom = () => !searching() && zoom.id === renderedZoomId && (isHome() || isOpen(zoom) || !realChildren(zoom).length);
-function reconcileOpenDom(changedNodes, applyChanges, anchorId) {
+function reconcileOpenDom(applyChanges, anchorId) {
   clearFocusMotion();
   keepSheetPosition(() => {
     applyChanges();
-    const targetSet = new Set(changedNodes), allNewTextareas = [];
-    let anyCollapsed = false;
-    (function visitMounted(parent) {
-      for (const node of topicChildren(parent)) {
-        const r = els.get(node);
-        if (!r?.isConnected) continue;
-        const wrap = r.parentElement, kidsEl = wrap.querySelector(':scope > .kids');
-        if (targetSet.has(node)) {
-          const open = isOpen(node), arrowEl = r.querySelector(':scope > .arrow');
-          if (arrowEl) updateChevron(arrowEl, node);
-          r.querySelector(':scope > .bullet').classList.toggle('closed', !!(node.children.length && !open));
-          if (!open) {
-            anyCollapsed = true;
-            if (kidsEl) {
-              const active = ownedActiveElement();
-              if (active && kidsEl.contains(active)) active.blur();
-              removePhotoPreviews(kidsEl);
-              cleanDomTree(kidsEl);
-              kidsEl.remove();
-            }
-            continue;
-          }
-          if (!kidsEl) {
-            const kk = shownKids(node);
-            if (kk.length) {
-              const k = el('div', 'kids'), inSel = r.classList.contains('sel'), nextDepth = (wrap._depth ?? 0) + 1;
-              kk.forEach(c => k.appendChild(row(c, inSel, nextDepth)));
-              wrap.appendChild(k);
-              allNewTextareas.push(...k.querySelectorAll('textarea[data-id]'));
-            }
-            continue;
-          }
-        }
-        if (kidsEl && isOpen(node)) visitMounted(node);
-      }
-    })(zoom);
-    if (allNewTextareas.length) batchFitTextareas(allNewTextareas);
-    if (anyCollapsed && sel.size) {
-      let selChanged = false;
+    invalidateVis();
+    if (sel.size) {
       for (const s of [...sel]) {
         let p = par.get(s), openPath = inTopicView(s);
         while (openPath && p && p !== zoom) {
           if (!isOpen(p)) openPath = false;
           else p = par.get(p);
         }
-        if (!openPath || p !== zoom) { sel.delete(s); selChanged = true; }
+        if (!openPath || p !== zoom) sel.delete(s);
       }
-      if (selChanged) paint();
     }
-    const prevEls = new Map(els);
-    els.clear();
-    (function walkShown(parent) {
-      for (const c of shownKids(parent)) {
-        const rowEl = prevEls.get(c);
-        if (rowEl) els.set(c, rowEl);
-        walkShown(c);
-      }
-    })(zoom);
+    rebuildHeightModel();
+    syncVirtualWindow({ structureChanged: true });
   }, anchorId);
   if (zoom !== root && headControls) updateChevron(headControls.arrow, zoom);
   if (menuNode && menu.classList.contains('show')) { syncPresentationMenu(); syncMenuActions(); }
@@ -2548,9 +2924,9 @@ function createNodeControls(getNode, focused = false) {
     const node = getNode();
     if (!realChildren(node).length) return;
     const open = !isOpen(node);
-    const r = !focused && !(e.ctrlKey || e.metaKey) && !searching() ? els.get(node) : null;
+    const r = !focused && !searching() ? els.get(node) : null;
     if (r?.isConnected && canReconcileOpenDom()) {
-      reconcileOpenDom([node], () => setNodeOpen(node, open), node.id);
+      reconcileOpenDom(() => { if (e.ctrlKey || e.metaKey) setOpen(node, open); else setNodeOpen(node, open); }, node.id);
       return;
     }
     // The header keeps its SVG. A sheet redraw replaces the row SVG, so carry its current angle across.
@@ -2572,40 +2948,241 @@ function createNodeControls(getNode, focused = false) {
 }
 
 // d = depth of this row in the current view (0 = top level), used only for text size and weight.
-function row(n, inSel, d) {
-  const wrap = el('div', 'node'); wrap.dataset.id = n.id; wrap._depth = d;
-  const r = el('div', 'row'); const selOn = inSel || sel.has(n); if (selOn) r.classList.add('sel'); els.set(n, r);
+function createSingleRowWrap(n, inSel, d, newTextareas) {
+  const wrap = el('div', 'node'); wrap.dataset.id = n.id; wrap._depth = d; wrap._node = n;
+  const r = el('div', 'row'); const selOn = inSel || sel.has(n); if (selOn) r.classList.add('sel');
   setLevel(r, isHome() ? d : d + 1);
   const {more, arrow} = createNodeControls(() => n);
   const bu = el('a', 'bullet' + (n.children.length && !isOpen(n) ? ' closed' : '')); bu.innerHTML = '<i></i>'; bu.title = 'Zoom in';
   // Owner V1.1 exception: bullet navigation opens the view without starting text entry.
   bu.onclick = () => navigateFromBullet(n, r);
-  const tw = el('div', 'tw'); bindNodeEditor(tw, n);
+  const tw = el('div', 'tw'), binding = bindNodeEditor(tw, n);
+  if (newTextareas && !n.photos) {
+    newTextareas.push(binding.title);
+    if (binding.description) newTextareas.push(binding.description);
+  }
   bu.draggable = true;
   bu.ondragstart = e => { dragSet = sel.has(n) ? roots() : [n]; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', toText(dragSet)); e.dataTransfer.setDragImage(r, 10, 10); r.classList.add('dragging'); };
   bu.ondragend = () => { dragSet = null; clearDrop(); r.classList.remove('dragging'); };
   // Ctrl/Cmd/Shift+click multi-selects rows, EXCEPT when the click is on the triangle (.arrow): that is the expand-all shortcut and must not select.
   listen(r, 'mousedown', e => { if ((e.shiftKey || e.ctrlKey || e.metaKey) && !e.target.closest('.arrow')) { e.preventDefault(); pick(n, e); } });
   r.append(more, arrow, bu, tw); wrap.appendChild(r);
-  const kk = shownKids(n);
-  if (kk.length) {
-    const k = el('div', 'kids'); kk.forEach(c => k.appendChild(row(c, selOn, d + 1))); wrap.appendChild(k);
-  }
+  mountedWraps.set(n, wrap); els.set(n, r);
   return wrap;
 }
+function unmountSubtreeMapEntries(domRoot) {
+  if (!domRoot || domRoot.nodeType !== 1) return;
+  const nodes = domRoot.classList.contains('node') ? [domRoot, ...domRoot.querySelectorAll('.node')] : domRoot.querySelectorAll('.node');
+  for (const w of nodes) {
+    const node = w._node || find(root, +w.dataset.id);
+    if (node) {
+      if (mountedWraps.get(node) === w) mountedWraps.delete(node);
+      const r = w.firstElementChild;
+      if (els.get(node) === r) els.delete(node);
+    }
+  }
+}
+function unmountDomElement(elem) {
+  if (!elem) return;
+  const active = ownedActiveElement();
+  if (active && elem.contains(active)) active.blur();
+  removePhotoPreviews(elem);
+  unmountSubtreeMapEntries(elem);
+  cleanDomTree(elem);
+  elem.remove();
+}
+function activePinnedIndex(indexMap) {
+  if (forcedPinNode) {
+    const idx = indexMap.get(forcedPinNode);
+    if (idx !== undefined) return idx;
+  }
+  const active = ownedActiveElement();
+  if (active && treeEl.contains(active)) {
+    const wrap = active.closest('.node');
+    if (wrap) {
+      const n = wrap._node || find(root, +wrap.dataset.id);
+      const idx = n ? indexMap.get(n) : undefined;
+      if (idx !== undefined) return idx;
+    }
+  }
+  if (touchGesture?.n) {
+    const idx = indexMap.get(touchGesture.n);
+    if (idx !== undefined) return idx;
+  }
+  if (menuNode && menuNode !== zoom && menu.classList.contains('show')) {
+    const idx = indexMap.get(menuNode);
+    if (idx !== undefined) return idx;
+  }
+  return -1;
+}
+function syncVirtualWindow({ structureChanged = false } = {}) {
+  if (destroyed) return;
+  if (virtScrollRaf) { cancelAnimationFrame(virtScrollRaf); virtScrollRaf = 0; }
+  if (searching() && !sShown.size) return;
+  const { nodes, indexMap, depths, subtreeEnd } = ensureVis(), m = nodes.length;
+  if (rowHeights.length !== m) rebuildHeightModel();
+  if (!m) {
+    winStart = winEnd = winStartOffset = winEndOffset = 0;
+    if (mountedWraps.size || treeEl.childElementCount) clearMountedTree();
+    return;
+  }
+  const scrollTop = Math.max(0, treeEl.scrollTop);
+  const viewH = treeEl.clientHeight || 800;
+  const overscanPx = Math.max(640, viewH);
+  winStart = indexAtY(Math.max(0, scrollTop - overscanPx));
+  winEnd = Math.min(m, indexAtY(scrollTop + viewH + overscanPx) + 1);
+  winStartOffset = prefixY[winStart];
+  winEndOffset = prefixY[winEnd];
+  const pinnedIdx = activePinnedIndex(indexMap);
+  const newTextareas = [], newRowIndices = [];
 
-const rm = n => { const p = par.get(n); p.children.splice(p.children.indexOf(n), 1); };
+  function emitSpacer(containerEl, domCursor, height) {
+    let cur = containerEl.children[domCursor];
+    while (cur && !cur.classList.contains('virt-spacer') && !cur._node) {
+      const stale = cur; cur = cur.nextElementSibling; stale.remove();
+    }
+    if (cur?.classList.contains('virt-spacer')) {
+      if (cur.style.height !== height + 'px') cur.style.height = height + 'px';
+      return domCursor + 1;
+    }
+    const sp = el('div', 'virt-spacer');
+    sp.style.height = height + 'px';
+    containerEl.insertBefore(sp, cur || null);
+    return domCursor + 1;
+  }
+
+  function syncVirtualContainer(containerEl, childNodes, inSel, depth) {
+    let domCursor = 0, spacerHeight = 0;
+    for (let i = 0; i < childNodes.length; i++) {
+      const c = childNodes[i], s = indexMap.get(c);
+      if (s === undefined) continue;
+      const e = subtreeEnd[s];
+      const intersects = (e > winStart && s < winEnd) || (pinnedIdx >= s && pinnedIdx < e);
+      if (!intersects) {
+        const existing = mountedWraps.get(c);
+        if (existing) unmountDomElement(existing);
+        spacerHeight += prefixY[e] - prefixY[s];
+        continue;
+      }
+      if (spacerHeight > 0) {
+        domCursor = emitSpacer(containerEl, domCursor, spacerHeight);
+        spacerHeight = 0;
+      }
+      while (containerEl.children[domCursor]?.classList.contains('virt-spacer')) {
+        containerEl.children[domCursor].remove();
+      }
+      let wrap = mountedWraps.get(c);
+      const selOn = inSel || sel.has(c);
+      if (!wrap) {
+        wrap = createSingleRowWrap(c, selOn, depth, newTextareas);
+        newRowIndices.push(s);
+      } else {
+        const r = els.get(c);
+        if (wrap._depth !== depth) {
+          wrap._depth = depth;
+          setLevel(r, isHome() ? depth : depth + 1);
+          const binding = r.querySelector(':scope > .tw')?._nodeEditor;
+          if (binding && !c.photos) {
+            newTextareas.push(binding.title);
+            if (binding.description) newTextareas.push(binding.description);
+          }
+          newRowIndices.push(s);
+        }
+        r.classList.toggle('sel', selOn);
+        const arrowEl = r.querySelector(':scope > .arrow');
+        if (arrowEl) updateChevron(arrowEl, c);
+        const bulletEl = r.querySelector(':scope > .bullet');
+        if (bulletEl) bulletEl.classList.toggle('closed', !!(c.children.length && !isOpen(c)));
+      }
+      if (containerEl.children[domCursor] !== wrap) {
+        containerEl.insertBefore(wrap, containerEl.children[domCursor] || null);
+      }
+      domCursor++;
+      const kk = shownKids(c);
+      let kidsEl = wrap.querySelector(':scope > .kids');
+      if (!kk.length) {
+        if (kidsEl) unmountDomElement(kidsEl);
+        wrap._fullyMounted = true;
+      } else {
+        if (!kidsEl) {
+          kidsEl = el('div', 'kids');
+          wrap.appendChild(kidsEl);
+          wrap._fullyMounted = false;
+        }
+        const fullyInside = s >= winStart && e <= winEnd;
+        if (wrap._fullyMounted === true && fullyInside && !structureChanged) {
+          // Fast O(1) subtree skip when already 100% mounted inside active window.
+        } else {
+          syncVirtualContainer(kidsEl, kk, selOn, depth + 1);
+          wrap._fullyMounted = fullyInside && !(pinnedIdx >= s && pinnedIdx < e && !fullyInside);
+        }
+      }
+    }
+    if (spacerHeight > 0) domCursor = emitSpacer(containerEl, domCursor, spacerHeight);
+    while (containerEl.children.length > domCursor) {
+      const tail = containerEl.lastElementChild;
+      if (tail.classList.contains('virt-spacer')) tail.remove();
+      else unmountDomElement(tail);
+    }
+  }
+
+  suppressRowHeightSync = true;
+  try {
+    syncVirtualContainer(treeEl, shownKids(zoom), false, 0);
+    if (newTextareas.length) batchFitTextareas(newTextareas);
+  } finally {
+    suppressRowHeightSync = false;
+  }
+
+  if (newRowIndices.length && treeEl.clientWidth > 0) {
+    const treeW = treeEl.clientWidth;
+    const anchorTop = treeEl.scrollTop + 2;
+    let changed = false, scrollDelta = 0;
+    for (let i = 0; i < newRowIndices.length; i++) {
+      const idx = newRowIndices[i], n = nodes[idx], rowEl = els.get(n);
+      if (!rowEl?.isConnected) continue;
+      const actualH = rowEl.offsetHeight;
+      if (actualH <= 0) continue;
+      const key = rowHeightCacheKey(n, depths[idx], treeW);
+      putExactRowHeight(key, actualH);
+      const diff = actualH - rowHeights[idx];
+      if (Math.abs(diff) >= 0.5) {
+        if (prefixY[idx + 1] <= anchorTop) scrollDelta += diff;
+        rowHeights[idx] = actualH;
+        changed = true;
+      }
+    }
+    if (changed) {
+      recomputePrefixY();
+      winStartOffset = prefixY[winStart];
+      winEndOffset = prefixY[winEnd];
+      refreshMountedSpacers();
+      if (scrollDelta !== 0) treeEl.scrollTop += scrollDelta;
+    }
+  }
+}
+
+const rm = n => {
+  const p = par.get(n); p.children.splice(p.children.indexOf(n), 1);
+  const stack = [n];
+  while (stack.length) {
+    const c = stack.pop();
+    if (idMap.get(c.id) === c) idMap.delete(c.id);
+    for (let i = c.children.length - 1; i >= 0; i--) stack.push(c.children[i]);
+  }
+  markTreeMutated();
+};
 function indent(n) {
   const p = par.get(n), i = p.children.indexOf(n); if (!i) return false;
   const prev = p.children[i - 1]; if (prev.photos) return false;
-  p.children.splice(i, 1); clearSpacerKind(prev); prev.children.push(n); writeViewOpen(prev, true); return true;
+  p.children.splice(i, 1); clearSpacerKind(prev); prev.children.push(n); par.set(n, prev); writeViewOpen(prev, true); markTreeMutated(); return true;
 }
 function outdent(n) {
   const p = par.get(n); if (!p || p === zoom) return false;
-  const g = par.get(p); rm(n); g.children.splice(g.children.indexOf(p) + 1, 0, n); return true;
+  const g = par.get(p); p.children.splice(p.children.indexOf(n), 1); g.children.splice(g.children.indexOf(p) + 1, 0, n); par.set(n, g); markTreeMutated(); return true;
 }
 // The bullet that toolbar buttons act on: the last one that had the caret, else the last visible one.
-const cur = () => { const l = vis(); return l.includes(anchor) ? anchor : l[l.length - 1]; };
+const cur = () => { const { nodes, indexMap } = ensureVis(); return anchor && indexMap.has(anchor) ? anchor : nodes[nodes.length - 1]; };
 // Indent / outdent the selection, or the current bullet when nothing is selected. Shared by Tab, Alt+Arrows and the toolbar.
 function tab(back, photoCaret) {
   const it = sel.size ? roots() : [cur()]; if (!it[0]) return;
@@ -2673,13 +3250,23 @@ function insertSiblingAfter(n){
   render(nn.id, 0, {anchorId:n.id});
 }
 
-function paint() { const mark = (n, p) => { const r = els.get(n), on = p || sel.has(n); if (r) r.classList.toggle('sel', on); n.children.forEach(c => mark(c, on)); }; zoom.children.forEach(c => mark(c, false)); }
+function paint() {
+  for (const [n, wrap] of mountedWraps) {
+    const r = wrap.firstElementChild;
+    if (!r) continue;
+    let on = false;
+    for (let cur = n; cur && cur !== zoom; cur = par.get(cur)) {
+      if (sel.has(cur)) { on = true; break; }
+    }
+    r.classList.toggle('sel', on);
+  }
+}
 function setSel(set) { sel.clear(); set.forEach(n => sel.add(n)); paint(); if (sel.size && ownedActiveElement() && ownedActiveElement().blur) ownedActiveElement().blur(); }
 const roots = () => { const o = []; (function w(n) { for (const c of topicChildren(n)) sel.has(c) ? o.push(c) : w(c); })(zoom); return o; };
 function pick(n, e) {
-  const l = vis(), a = l.indexOf(anchor);
-  if (e.shiftKey && a > -1) { const b = l.indexOf(n); cursor = n; setSel(new Set(l.slice(Math.min(a, b), Math.max(a, b) + 1))); }
-  else { const x = new Set(sel); x.has(n) ? x.delete(n) : x.add(n); if (!anchor || !x.size) anchor = n; cursor = n; setSel(x); }
+  const { nodes: l, indexMap } = ensureVis(), a = anchor ? indexMap.get(anchor) : undefined;
+  if (e.shiftKey && a !== undefined) { const b = indexMap.get(n); if (b !== undefined) { cursor = n; setSel(new Set(l.slice(Math.min(a, b), Math.max(a, b) + 1))); return; } }
+  const x = new Set(sel); x.has(n) ? x.delete(n) : x.add(n); if (!anchor || !x.size) anchor = n; cursor = n; setSel(x);
 }
 // REQUIREMENT (drag and drop): a single straight line, depth chosen by pointer x (WorkFlowy style), middle of a row = become a child.
 // DO NOT replace the single .dropline with per-row borders or box-shadows, and do not attach dragover handlers to each row (that caused flashing).
@@ -2706,7 +3293,9 @@ const nextFree = (p, from) => { for (let i = from; i < p.children.length; i++) i
 function clearDrop() { dropT = null; topicDropBlocked = false; dropLine.style.display = 'none'; if (dropIn) { dropIn.classList.remove('drop-in'); dropIn = null; } }
 function aimDrop(e) {
   clearDrop();
-  const list = vis().filter(n => !inDrag(n)); if (!list.length) return;
+  const list = [];
+  for (const n of vis()) { if (els.has(n) && !inDrag(n)) list.push(n); }
+  if (!list.length) return;
   const rects = list.map(n => els.get(n).getBoundingClientRect()), y = e.clientY;
   let i = 0, bd = Infinity;
   rects.forEach((b, j) => { const d = y < b.top ? b.top - y : y > b.bottom ? y - b.bottom : 0; if (d < bd) { bd = d; i = j; } });
@@ -2728,23 +3317,26 @@ function aimDrop(e) {
     const chain = []; let a = p;
     for (let k = depthOf(p), lo = nx ? depthOf(nx) : 0; k >= lo && a; k--, a = par.get(a)) chain.push(a);
     if (!chain.length) chain.push(p);
-    ref = chain.find(a => e.clientX >= els.get(a).getBoundingClientRect().left + 10) || chain[chain.length - 1];
+    ref = chain.find(a => { const ar = els.get(a)?.getBoundingClientRect(); return ar && e.clientX >= ar.left + 10; }) || chain[chain.length - 1];
     const pp = par.get(ref); ry = rects[g - 1].bottom; t = { parent: pp, before: nextFree(pp, pp.children.indexOf(ref) + 1) };
   }
   if(t.parent.photos)return;
+  const refEl = els.get(ref);
+  if (!refEl) return;
   dropT = t;
-  const rr = els.get(ref).getBoundingClientRect(), sh = treeEl.getBoundingClientRect();
+  const rr = refEl.getBoundingClientRect(), sh = treeEl.getBoundingClientRect();
   if (ry < sh.top || ry > sh.bottom) return;
   Object.assign(dropLine.style, { display: 'block', left: rr.left + childIndent + 'px', width: rr.width - childIndent + 'px', top: ry - 1 + 'px' });
 }
 function dropTo(items, t) {
   const subject = currentSubject();
   if(t.parent.photos || subject && !isWithin(t.parent,subject.id) || !inTopicView(t.parent) || items.some(node => !inTopicView(node)))return;
-  items.forEach(rm);
+  items.forEach(n => { const p = par.get(n); p.children.splice(p.children.indexOf(n), 1); par.set(n, t.parent); });
   clearSpacerKind(t.parent);
   if (t.open) writeViewOpen(t.parent, true);
   const k = t.parent.children, i = t.before ? k.indexOf(t.before) : k.length;
   k.splice(i < 0 ? k.length : i, 0, ...items);
+  markTreeMutated();
   render(null, undefined, {anchorId:(t.before ?? t.parent).id});
 }
 listen(treeEl, 'dragover', e => { if (!dragSet) return; aimDrop(e); if (dropT || topicDropBlocked) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } });
@@ -2754,7 +3346,7 @@ function delItems(items, {focusPrevious = true} = {}) {
   if (!focusPrevious) blurOutlineText();
   const focusRemoved = zoom !== root && items.some(node => isWithin(zoom, node.id));
   const restoreFocus = focusPrevious && !focusRemoved;
-  const deletedIndex = restoreFocus ? vis().indexOf(items[0]) : -1;
+  const deletedIndex = restoreFocus ? (ensureVis().indexMap.get(items[0]) ?? -1) : -1;
   if (focusRemoved) depthController?.invalidate();
   items.forEach(rm); sel.clear(); render();
   if (!restoreFocus) return;
@@ -2824,16 +3416,20 @@ function presentationCommand(action,n=menuNode,value,reset=false){
     if(!changes.length)return false;
     if(!session&&!beginPresentationCommand())return false;
     if(session)adjustment.writing=true;
+    let anyUnmounted=false;
     for(const change of changes){
       const node=change.node;promotePresentation(node);if(change.value===1)delete node.mapSize;else node.mapSize=change.value;
       refreshPresentationEditors(node);
+      if(node!==zoom&&!els.has(node))anyUnmounted=true;
     }
+    if(anyUnmounted){rebuildHeightModel();refreshMountedSpacers();}
     save();if(session&&adjustment?.token===session.token)adjustment.writing=false;syncPresentationMenu();return true;
   }
   if(action==='childrenInRow'){
     if(n.kind==='spacer'||n===phNode||!beginPresentationCommand())return false;
     if(n.childrenInRow)delete n.childrenInRow;else n.childrenInRow=true;
     refreshPresentationEditors(n);
+    if(n!==zoom&&!els.has(n)){rebuildHeightModel();refreshMountedSpacers();}
     save();syncPresentationMenu();return true;
   }
   if(action!=='spacer'&&action!=='removeSpacer')return false;
@@ -2904,7 +3500,16 @@ function openMenu(n, b, sizeOnly = false) {
   depthController?.close();topMenu.classList.remove('show'); positionMenu(menu, r);
   if (sizeOnly) sizeInput.focus({preventScroll:true});
 }
-const setOpen = (n, o) => { const children = realChildren(n).filter(inTopicView); if (children.length) setNodeOpen(n, o); children.forEach(c => setOpen(c, o)); };
+const setOpen = (n, o) => {
+  const stack = [n];
+  while (stack.length) {
+    const cur = stack.pop(), children = topicFilteredRealChildren(cur);
+    if (children.length) {
+      setNodeOpen(cur, o);
+      for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+    }
+  }
+};
 menu.onclick = e => {
   const a = e.target.dataset.a; if (!a || e.target.hidden) return;numericBindings.forEach(b=>b.finish());if(!commitSize())return;if(a==='spacer'||a==='removeSpacer'){presentationCommand(a);return;} menu.classList.remove('show');
   if(a==='description'){
@@ -2922,7 +3527,12 @@ menu.onclick = e => {
   else if (a === 'delete') delItems(menuT, {focusPrevious:false});
   else if (a === 'importFile') chooseOutlineFile(menuNode);
   else if (a === 'copy' || a === 'download') outputOutlineText(e.target, menuT);
-  else if (a === 'expand' || a === 'collapse') { depthController?.invalidate(); menuT.forEach(n => setOpen(n, a === 'expand')); render(undefined, undefined, {anchorId:menuNode.id}); }
+  else if (a === 'expand' || a === 'collapse') {
+    depthController?.invalidate();
+    const open = a === 'expand';
+    if (menuNode !== zoom && canReconcileOpenDom()) reconcileOpenDom(() => menuT.forEach(n => setOpen(n, open)), menuNode.id);
+    else { menuT.forEach(n => setOpen(n, open)); render(undefined, undefined, {anchorId:menuNode.id}); }
+  }
 };
 listen(document, 'click', e => { if (menu.classList.contains('show') && !menu.contains(e.target)) {commitSize();menu.classList.remove('show');} if (topMenu.classList.contains('show') && !topMenu.contains(e.target)) {depthController?.close();topMenu.classList.remove('show');} });
 
@@ -3009,6 +3619,7 @@ function placeItems(items, target, replaceEmpty) {
   if (target) openPlaceholderOwner(target);
   if (replaceEmpty) {
     const first = items[0];
+    if (idMap.get(first.id) === first) idMap.delete(first.id);
     copyPresentation(first, target);
     target.text = first.text;
     target.children = first.children;
@@ -3288,9 +3899,21 @@ async function outputOutlineText(button, list) {
 listen(document, 'keydown', e => { if (!ownsEvent(e)) return; if (e.key === 'Escape') { topMenu.classList.remove('show'); menu.classList.remove('show'); } });
 function setAll(open) {
   depthController?.invalidate();
-  if (!isHome()) setOpen(zoom, open);
-  else realChildren(zoom).filter(inTopicView).forEach(node => setOpen(node, open));
-  render();
+  const apply = () => {
+    if (!isHome()) setOpen(zoom, open);
+    else {
+      const top = topicFilteredRealChildren(zoom);
+      for (let i = 0; i < top.length; i++) setOpen(top[i], open);
+    }
+  };
+  if (canReconcileOpenDom() && (isHome() || open)) {
+    const active = ownedActiveElement();
+    const anchorId = active?.matches('#ol-tree textarea[data-id]') ? +active.dataset.id : active?.matches('.photo-caret') ? +active.closest('.node').dataset.id : undefined;
+    reconcileOpenDom(apply, anchorId);
+  } else {
+    apply();
+    render();
+  }
 }
 // Measure actual menu height; long menus remain reachable in a short visual viewport.
 function positionMenu(target, anchor, top = false) {
@@ -3328,7 +3951,7 @@ function createDepthController(){
     let max=0,maxVisible=0,endpointSum=0,endpointCount=0,deepestOpen=0,shallowestClosed=Infinity;const changes=[],stack=zoom===root||par.has(zoom)?[{node:zoom,depth:0,reachable:true}]:[];
     if (stack.length && !scopeOpen && realChildren(zoom).length) changes.push({node:zoom,open:true});
     while(stack.length){
-      const {node,depth,reachable}=stack.pop(),children=realChildren(node).filter(inTopicView),expanded=viewOpen(node);
+      const {node,depth,reachable}=stack.pop(),children=topicFilteredRealChildren(node),expanded=viewOpen(node);
       if(depth){
         max=Math.max(max,depth);
         if(reachable){maxVisible=Math.max(maxVisible,depth);if(!children.length||!expanded){endpointSum+=depth;endpointCount++;}}
@@ -3416,7 +4039,7 @@ function createDepthController(){
       if(canReconcileOpenDom()){
         const active=ownedActiveElement();
         const anchorId=active?.matches('#ol-tree textarea[data-id]')?+active.dataset.id:active?.matches('.photo-caret')?+active.closest('.node').dataset.id:undefined;
-        reconcileOpenDom(state.changes.map(c=>c.node),()=>{for(const {node,open} of state.changes)writeViewOpen(node,open);},anchorId);
+        reconcileOpenDom(()=>{for(const {node,open} of state.changes)writeViewOpen(node,open);},anchorId);
       }else{
         for(const {node,open} of state.changes)writeViewOpen(node,open);
         redraw();
@@ -3473,7 +4096,7 @@ topMenu.onclick = e => {
     const plain = e.target.dataset.style === 'plain';
     if (plain === plainText) return;
     plainText = plain;
-    measuredHeights.clear();
+    measuredHeights.clear(); singleLineHeights.clear(); exactRowHeights.clear();
     try { localStorage.setItem(TEXT_STYLE_KEY, plain ? 'plain' : 'hierarchy'); } catch (_) {}
     updateTextStyleMenu();
     keepSheetPosition(() => {
@@ -3483,7 +4106,25 @@ topMenu.onclick = e => {
         const title = editor.querySelector('textarea[data-role="title"]');
         if (title) titles.push(title);
       });
-      batchFitTextareas(titles);
+      suppressRowHeightSync = true;
+      try { batchFitTextareas(titles); } finally { suppressRowHeightSync = false; }
+      rebuildHeightModel();
+      const treeW = treeEl.clientWidth;
+      if (treeW > 0) {
+        const { indexMap, depths } = ensureVis();
+        for (const [node, rowEl] of els) {
+          if (!rowEl.isConnected) continue;
+          const idx = indexMap.get(node);
+          if (idx === undefined) continue;
+          const actualH = rowEl.offsetHeight;
+          if (actualH > 0) {
+            putExactRowHeight(rowHeightCacheKey(node, depths[idx], treeW), actualH);
+            rowHeights[idx] = actualH;
+          }
+        }
+        recomputePrefixY();
+      }
+      syncVirtualWindow({ structureChanged: true });
     });
   }
 };
@@ -3493,7 +4134,15 @@ function clearAll(subjectId) {
   const scope = subjectId === undefined ? currentSubject() || root : root.children.find(node=>node.id===subjectId);
   if (!scope || historyComposing || historyBusy) return false;
   depthController?.invalidate();record();
-  scope.children.length = 0; zoom = scope; focusVisits.length = 0; phNode = phOwner = null;
+  for (let i = scope.children.length - 1; i >= 0; i--) {
+    const stack = [scope.children[i]];
+    while (stack.length) {
+      const c = stack.pop();
+      if (idMap.get(c.id) === c) idMap.delete(c.id);
+      for (let j = c.children.length - 1; j >= 0; j--) stack.push(c.children[j]);
+    }
+  }
+  scope.children.length = 0; zoom = scope; focusVisits.length = 0; phNode = phOwner = null; markTreeMutated();
   sel.clear(); anchor = cursor = null;
   saveBlocked = false;
   const wasSearching = searching(); endSearch();
@@ -3566,11 +4215,12 @@ listen(document, 'keydown', e => {
   else if (e.key === 'Tab') {
     e.preventDefault(); tab(e.shiftKey);
   } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-    e.preventDefault(); const l = vis(), up = e.key === 'ArrowUp';
+    e.preventDefault(); const { nodes: l, indexMap } = ensureVis(), up = e.key === 'ArrowUp';
     if (e.shiftKey) {
-      const ni = Math.max(0, Math.min(l.length - 1, l.indexOf(cursor) + (up ? -1 : 1))), a = l.indexOf(anchor);
-      cursor = l[ni]; setSel(new Set(l.slice(Math.min(a, ni), Math.max(a, ni) + 1)));
-    } else { const r = roots(), t = up ? r[0] : r[r.length - 1]; setSel(new Set()); focusNode((l[l.indexOf(t) + (up ? -1 : 1)] || t).id); }
+      const ci = cursor ? (indexMap.get(cursor) ?? -1) : -1, a = anchor ? (indexMap.get(anchor) ?? -1) : -1;
+      const ni = Math.max(0, Math.min(l.length - 1, ci + (up ? -1 : 1)));
+      cursor = l[ni]; if (a > -1) setSel(new Set(l.slice(Math.min(a, ni), Math.max(a, ni) + 1)));
+    } else { const r = roots(), t = up ? r[0] : r[r.length - 1], ti = t ? (indexMap.get(t) ?? -1) : -1; setSel(new Set()); if (t) focusNode((l[ti + (up ? -1 : 1)] || t).id); }
   }
 }, true);
 // Presses on the scroll container itself (not on a bullet).
@@ -3624,7 +4274,11 @@ listen(window, 'blur', cancelNeutral);
 let dragFrom = null, dragTA = null, multi = false, sx = 0, sy = 0;
 const rowAt = y => {
   let best = null, bd = Infinity;
-  for (const n of vis()) { const b = els.get(n).getBoundingClientRect(), d = y < b.top ? b.top - y : y > b.bottom ? y - b.bottom : 0; if (d < bd) { bd = d; best = n; } }
+  for (const [n, rowEl] of els) {
+    if (!rowEl.isConnected) continue;
+    const b = rowEl.getBoundingClientRect(), d = y < b.top ? b.top - y : y > b.bottom ? y - b.bottom : 0;
+    if (d < bd) { bd = d; best = n; }
+  }
   return best;
 };
 listen(container, 'mousedown', e => {
@@ -3641,12 +4295,14 @@ listen(document, 'mousemove', e => {
   if (multi) { if (e.clientY < b.top + 30) sh.scrollTop -= 14; else if (e.clientY > b.bottom - 30) sh.scrollTop += 14; }
   const n = rowAt(e.clientY); if (!n) return;
   if (!multi) {
-    const fb = els.get(dragFrom).getBoundingClientRect();
+    const dragRow = els.get(dragFrom);
+    if (!dragRow) return;
+    const fb = dragRow.getBoundingClientRect();
     if (n === dragFrom || Math.hypot(e.clientX - sx, e.clientY - sy) < 8 || (e.clientY > fb.top - 6 && e.clientY < fb.bottom + 6)) return; // still one bullet: native text selection
   }
   if (!multi) { multi = true; container.classList.add('multi'); anchor = dragFrom; try { dragTA.setSelectionRange(0, 0); } catch (x) {} }
-  const l = vis(), a = l.indexOf(dragFrom), c = l.indexOf(n); cursor = n;
-  setSel(new Set(l.slice(Math.min(a, c), Math.max(a, c) + 1)));
+  const { nodes: l, indexMap } = ensureVis(), a = indexMap.get(dragFrom) ?? -1, c = indexMap.get(n) ?? -1; cursor = n;
+  if (a > -1 && c > -1) setSel(new Set(l.slice(Math.min(a, c), Math.max(a, c) + 1)));
   const g = window.getSelection(); if (g) g.removeAllRanges();
 }, true);
 const endDrag = () => { dragFrom = null; multi = false; container.classList.remove('multi'); };
@@ -3674,14 +4330,14 @@ function startSearch(v) {
   const changed=sq!==v;
   depthController?.invalidate();
   if (integratedHeader) qIn.value = v;
-  sq = v; sOver.clear(); sKeep.clear(); sel.clear(); qBox.classList.add('on'); qIn.blur(); syncSearchAction();
+  sq = v; sOver.clear(); sKeep.clear(); invalidateVis(); sel.clear(); qBox.classList.add('on'); qIn.blur(); syncSearchAction();
   render(undefined, undefined, {fallbackToTop:true});
   if(changed)emit('search',{query:sq});
 }
 function endSearch(redraw = true) {
   cancelSearchExit();
   const was = searching();
-  sq = ''; sShown.clear(); sAnc.clear(); sOver.clear(); sKeep.clear(); qIn.value = ''; qBox.classList.remove('on'); syncSearchAction();
+  sq = ''; sShown.clear(); sAnc.clear(); sOver.clear(); sKeep.clear(); invalidateVis(); qIn.value = ''; qBox.classList.remove('on'); syncSearchAction();
   if (was) { sel.clear(); if (redraw) render(); emit('search',{query:sq}); }
 }
 function commitSearchExit() {
@@ -3760,32 +4416,58 @@ if (integratedHeader) {
 } else searchAction.onclick = endSearch;
 // R12-2: only the resize/font path batches measurements; ordinary fit/render stay unchanged.
 let refitRaf = 0, refitWidth = null, refitTreeWidth = null, refitFontDirty = false;
+const runRefitFrame = () => {
+  refitRaf = 0;
+  const hostAnimating = container.parentElement?.dataset?.paneAnimating === '1';
+  if (hostAnimating) { refitRaf = requestAnimationFrame(runRefitFrame); return; }
+  checkFocusGeometry();
+  const width = container.getBoundingClientRect().width, treeWidth = treeEl.getBoundingClientRect().width;
+  if (!width || !treeWidth) { refitWidth = refitTreeWidth = null; return; }
+  if (!refitFontDirty && width === refitWidth && treeWidth === refitTreeWidth) {
+    syncVirtualWindow();
+    return;
+  }
+  clearFocusMotion();
+  paneLayout(); resizeCrumbs();
+  const refitMounted = () => {
+    const textareas = container.querySelectorAll('#ol-tree textarea[data-id], #ol-head.show textarea');
+    suppressRowHeightSync = true;
+    try { batchFitTextareas(textareas); } finally { suppressRowHeightSync = false; }
+    rebuildHeightModel();
+    const treeW = treeEl.clientWidth;
+    if (treeW > 0) {
+      const { indexMap, depths } = ensureVis();
+      for (const [node, rowEl] of els) {
+        if (!rowEl.isConnected) continue;
+        const idx = indexMap.get(node);
+        if (idx === undefined) continue;
+        const actualH = rowEl.offsetHeight;
+        if (actualH > 0) {
+          putExactRowHeight(rowHeightCacheKey(node, depths[idx], treeW), actualH);
+          rowHeights[idx] = actualH;
+        }
+      }
+      recomputePrefixY();
+    }
+    syncVirtualWindow();
+  };
+  // Preserve a visible row while batch-measuring a scrolled sheet without scrollTop clamping.
+  if (treeEl.scrollTop > 0) {
+    const prevMinH = treeEl.style.minHeight;
+    keepSheetPosition(() => {
+      treeEl.style.minHeight = treeEl.scrollHeight + 'px';
+      refitMounted();
+    });
+    treeEl.style.minHeight = prevMinH;
+  } else refitMounted();
+  ownedActiveElement()?._photoCaret?.position();
+  refitWidth = width; refitTreeWidth = treeWidth; refitFontDirty = false;
+};
 const refit = () => {
   if (refitRaf) return;
-  refitRaf = requestAnimationFrame(() => {
-    refitRaf = 0;
-    checkFocusGeometry();
-    const width = container.getBoundingClientRect().width, treeWidth = treeEl.getBoundingClientRect().width;
-    if (!width || !treeWidth) { refitWidth = refitTreeWidth = null; return; }
-    if (!refitFontDirty && width === refitWidth && treeWidth === refitTreeWidth) return;
-    measuredHeights.clear();
-    clearFocusMotion();
-    paneLayout(); resizeCrumbs();
-    const textareas = container.querySelectorAll('#ol-tree textarea[data-id], #ol-head.show textarea');
-    // Preserve a visible row while batch-measuring a scrolled sheet without scrollTop clamping.
-    if (treeEl.scrollTop > 0) {
-      const prevMinH = treeEl.style.minHeight;
-      keepSheetPosition(() => {
-        treeEl.style.minHeight = treeEl.scrollHeight + 'px';
-        batchFitTextareas(textareas);
-      });
-      treeEl.style.minHeight = prevMinH;
-    } else batchFitTextareas(textareas);
-    ownedActiveElement()?._photoCaret?.position();
-    refitWidth = width; refitTreeWidth = treeWidth; refitFontDirty = false;
-  });
+  refitRaf = requestAnimationFrame(runRefitFrame);
 };
-const refitFonts = () => { if (destroyed) return; measuredHeights.clear(); refitFontDirty = true; refit(); resizeCrumbs(); };
+const refitFonts = () => { if (destroyed) return; measuredHeights.clear(); singleLineHeights.clear(); exactRowHeights.clear(); baseFontFamily = ''; lastMeasureFont = ''; refitFontDirty = true; refit(); resizeCrumbs(); };
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(refitFonts);
 if (document.fonts && document.fonts.addEventListener) {
   document.fonts.addEventListener('loadingdone', refitFonts);
@@ -3801,7 +4483,21 @@ if (window.ResizeObserver) { resizeObserver = new ResizeObserver(() => { if (des
 // Scrollbar is hidden by default; it shows while scrolling or when the cursor is near the right edge of the outline.
 const sheet = container.querySelector('#ol-tree'); let sbT, sbNear = false;
 const showSb = () => { sheet.classList.add('sb'); clearTimeout(sbT); sbT = setTimeout(() => { if (!sbNear) sheet.classList.remove('sb'); }, 450); };
-listen(sheet, 'scroll', showSb, { passive: true });
+const onTreeScroll = () => {
+  showSb();
+  const m = rowHeights.length;
+  if (!m) return;
+  const st = treeEl.scrollTop, vh = treeEl.clientHeight || 800;
+  const atStart = winStart === 0, atEnd = winEnd >= m;
+  const lowBound = atStart ? -Infinity : winStartOffset + 160;
+  const highBound = atEnd ? Infinity : winEndOffset - vh - 160;
+  if (st < winStartOffset || (st + vh > winEndOffset && !atEnd)) {
+    syncVirtualWindow();
+  } else if (st < lowBound || st > highBound) {
+    if (!virtScrollRaf) virtScrollRaf = requestAnimationFrame(() => { virtScrollRaf = 0; syncVirtualWindow(); });
+  }
+};
+listen(sheet, 'scroll', onTreeScroll, { passive: true });
 listen(container, 'mousemove', e => {
   const b = sheet.getBoundingClientRect();
   const near = e.clientX > b.right - 36 && e.clientX <= b.right + 8 && e.clientY >= b.top && e.clientY <= b.bottom;
@@ -4295,8 +4991,10 @@ if(photoKeyboardViewport){
   listen(treeEl,'focusin',()=>{if(treeEl.style.getPropertyValue('--photo-keyboard-space'))schedulePhotoCaretReveal();});
 }
 function focusPhotoCaret(node, position){
+  if (node && node !== zoom && !els.has(node)) ensureNodeMounted(node, !ipadSafari, 0.35);
   const caret=els.get(node)?.querySelector('.photo-caret');
   if(caret){caret._photoCaret.position(position);caret.focus({preventScroll:!ipadSafari});revealFocusedField(caret,true);}
+  if (forcedPinNode === node) forcedPinNode = null;
 }
 function deletePhoto(node,photo,position){
   if(!par.has(node)||!node.photos?.includes(photo))return;
@@ -4421,6 +5119,7 @@ function syncPhotoRow(binding) {
       });
       if(!binding.head)bindPhotoCaret(group,node);
     }
+    if (!binding.head && !suppressRowHeightSync && binding.host.isConnected) syncSingleMountedRowHeight(node);
   }
   if (binding.photos && binding.host.lastElementChild !== binding.photos) binding.host.append(binding.photos);
 }
@@ -4448,8 +5147,9 @@ function isHome(node = zoom) { return node === root || !!(opts.subjectWorkspace 
 function ensureSubjectHome() {
   if (!opts.subjectWorkspace || workspaceVersion !== 1 || migrationFailed || saveBlocked || zoom !== root) return;
   let subject = root.children.find(node => node.kind !== 'spacer');
-  if (!subject) { subject = mk('Subject 1'); root.children.push(subject); }
+  if (!subject) { subject = mk('Subject 1'); root.children.push(subject); par.set(subject, root); }
   zoom = subject;
+  invalidateVis();
 }
 function renameSubjects(changes) {
   if (!Array.isArray(changes) || new Set(changes.map(change=>change.id)).size !== changes.length) return false;
@@ -4466,6 +5166,13 @@ function deleteSubject(id) {
   if (!subject || !prepareWorkspaceChange()) return false;
   const active = currentSubject() === subject, index = root.children.indexOf(subject);
   root.children.splice(index,1);
+  const stack = [subject];
+  while (stack.length) {
+    const c = stack.pop();
+    if (idMap.get(c.id) === c) idMap.delete(c.id);
+    for (let i = c.children.length - 1; i >= 0; i--) stack.push(c.children[i]);
+  }
+  markTreeMutated();
   if (active) {
     const remaining = root.children.filter(node => node.kind !== 'spacer');
     zoom = remaining[Math.min(index,remaining.length-1)] || root;
