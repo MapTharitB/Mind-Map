@@ -342,11 +342,13 @@ function averageTextBaselines(runs,start=0){
 function measureTextBlock(node,MD){
   if(node.kind==='spacer')return{runs:[],width:node.fs,minX:0,maxX:node.fs,bottom:node.fs*C.LINE_H,extraHeight:0};
   const source=canonicalTexts.get(node),lines=node.titleLines??[node.label],metrics=lines.map(text=>inkMetrics(text,node.fs,node.fw)),titleWidth=Math.max(...metrics.map(ink=>ink.width));
-  const runs=[];let offset=source?.titleStart??0;
+  const runs=[],titleGreekMid=(C.BASELINE_FRAC-capCFrac(node.fs,node.fw))*node.fs,titleGreekH=node.fs*(node.fw==='bold'?0.50:0.45);
+  let offset=source?.titleStart??0;
   for(let i=0;i<lines.length;i++){
     const text=lines[i],ink=metrics[i],previous=runs[i-1];
     const baseline=previous?previous.baseline+textLineAdvance(previous,ink,node.fs):node.fs*C.BASELINE_FRAC;
-    const run={text,fs:node.fs,fw:node.fw,x:0,baseline,...ink,description:false};
+    const inkW=/\S/.test(text)?Math.max(0,ink.left+ink.right):0;
+    const run={text,fs:node.fs,fw:node.fw,x:0,baseline,...ink,inkW,greekMid:titleGreekMid,greekH:titleGreekH,description:false};
     if(source&&text.length)runSources.set(run,{start:offset,end:offset+text.length});offset+=text.length+1;runs.push(run);
   }
   averageTextBaselines(runs);
@@ -355,11 +357,13 @@ function measureTextBlock(node,MD){
   if(node.description!==undefined){
     let offset=source?.descriptionStart??0;
     const fs=descriptionSize(node,MD),gap=fs*C.DESC_GAP_R,lines=node.description.split('\n');
+    const descGreekMid=(C.BASELINE_FRAC-capCFrac(fs,'normal'))*fs,descGreekH=fs*0.45;
     let previous=null;
     for(const text of lines){
       const ink=inkMetrics(text,fs,'normal');
       const y=previous?previous.baseline+textLineAdvance(previous,ink,fs):Math.max(titleBottom,baseline+title.descent)+gap+(title.descent>node.fs*0.02?title.descent*0.5:0)+Math.max(fs*C.BASELINE_FRAC,ink.ascent);
-      const run={text,fs,fw:'normal',x:0,baseline:y,...ink,description:true};if(source)runSources.set(run,{start:offset,end:offset+text.length});offset+=text.length+1;runs.push(run);previous=run;width=Math.max(width,ink.width);
+      const inkW=/\S/.test(text)?Math.max(0,ink.left+ink.right):0;
+      const run={text,fs,fw:'normal',x:0,baseline:y,...ink,inkW,greekMid:descGreekMid,greekH:descGreekH,description:true};if(source)runSources.set(run,{start:offset,end:offset+text.length});offset+=text.length+1;runs.push(run);previous=run;width=Math.max(width,ink.width);
     }
     averageTextBaselines(runs,runs.length-lines.length);
     bottom=previous.baseline+Math.max(previous.descent,fs*(C.LINE_H-C.BASELINE_FRAC));
@@ -1283,7 +1287,19 @@ function refreshLabelColors(lay){
   }
 }
 function labelColor(node,description=false){return node.placeholder&&!description?PLACEHOLDER_COLOR:node.inkColor??node.col;}
-const MIN_TEXT_PX=1.0,MIN_PHOTO_PX=1.5;
+const MIN_TEXT_PX=1.0,GREEK_TEXT_PX=6.0,MIN_PHOTO_PX=1.5;
+const _greekColorCache=new Map();
+function greekColor(col,bold){
+  const key=(bold?'1':'0')+col;
+  let out=_greekColorCache.get(key);
+  if(out===undefined){
+    const alpha=bold?',0.44)':',0.34)';
+    out=col.startsWith('rgb(')?'rgba('+col.slice(4,-1)+alpha:col;
+    evictCache(_greekColorCache);
+    _greekColorCache.set(key,out);
+  }
+  return out;
+}
 let currentFont='',currentFill='';
 function drawLbls(ctx,n,vx0,vy0,vx1,vy1,scaleDpr){
   const wb=n.worldBox;
@@ -1293,9 +1309,21 @@ function drawLbls(ctx,n,vx0,vy0,vx1,vy1,scaleDpr){
   }
   if(!n.synthetic&&n.kind!=='spacer'&&(!wb||!(wb[2]<vx0||wb[0]>vx1||wb[3]<vy0||wb[1]>vy1))){
     if(!wb||wb[8]*scaleDpr>=MIN_TEXT_PX){
+      const minBarH=1/scaleDpr;
       for(const run of n.textBlock.runs){
-        if(!run.text||run.fs*scaleDpr<MIN_TEXT_PX)continue;
+        const px=run.fs*scaleDpr;
+        if(!run.inkW||px<MIN_TEXT_PX)continue;
+        const rx=n.x+run.x-run.left;
+        if(rx+run.inkW<vx0||rx>vx1)continue;
         const ry=n.y+run.baseline;
+        if(px<GREEK_TEXT_PX){
+          const bh=run.greekH>minBarH?run.greekH:minBarH,by=ry-run.greekMid-bh*0.5;
+          if(by+bh<vy0||by>vy1)continue;
+          const fill=greekColor(labelColor(n,run.description),run.fw==='bold');
+          if(fill!==currentFill){ctx.fillStyle=fill;currentFill=fill;}
+          ctx.fillRect(rx,by,run.inkW,bh);
+          continue;
+        }
         if(ry+run.descent<vy0||ry-run.ascent>vy1)continue;
         const col=labelColor(n,run.description);
         if(col!==currentFill){ctx.fillStyle=col;currentFill=col;}
@@ -2869,7 +2897,7 @@ function destroy(){
   if(destroyed)return;
   if(drawFrame!==null){cancelAnimationFrame(drawFrame);drawFrame=null;}
   cancelGestures();clearMapPhotos();destroyed=true;pendingColor=false;parsedSourceRoot=null;highlightCache=null;searchQuery='';
-  _capFracCache.clear();_inkCache.clear();_mwCache.clear();_thaiCache.clear();cachedHb=cachedTfR=cachedTfB=cachedHbFontR=cachedHbFontB=pdfResourcesPromise=null;
+  _capFracCache.clear();_inkCache.clear();_mwCache.clear();_thaiCache.clear();_greekColorCache.clear();cachedHb=cachedTfR=cachedTfB=cachedHbFontR=cachedHbFontB=pdfResourcesPromise=null;
   pdfPhotoLease?.release();pdfPhotoLease=null;
   observer.disconnect();listeners.forEach(remove=>remove());
   timers.forEach(id=>window.clearTimeout(id));frames.forEach(id=>window.cancelAnimationFrame(id));
