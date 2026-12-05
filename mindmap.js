@@ -1,4 +1,4 @@
-/* MindMap 1.21.11 | apiVersion 1 | Classic mountable module.
+/* MindMap 1.21.12 | apiVersion 1 | Classic mountable module.
  * Frozen source: Original/mindmap.original.html; Phase 2 extraction recipe in dev/.
  * Host supplies usable dimensions and the Outliner CSS color-token contract.
  */
@@ -141,7 +141,11 @@ return {apply,observeRoot,observeBlank,getSettings,getSettingBounds,horizontalFa
 }
 const layoutPreferences=createLayoutPreferences();
 function safeFileName(label){
-  return(label||'MindMap').replace(/[\/\\?%*:|"<>]/g,'-').trim()||'MindMap';
+  const first=String(label??'').split(/\r?\n/,1)[0];
+  const clean=first.replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim();
+  const name=[...clean].slice(0,80).join('').replace(/[. ]+$/,'')||'MindMap';
+  const reserved=/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name);
+  return(reserved?'_':'')+name;
 }
 
 const C={
@@ -1431,22 +1435,34 @@ function makeHbFont(hb,tf){
   return font;
 }
 
-let cachedHb=null,cachedTfR=null,cachedTfB=null,cachedHbFontR=null,cachedHbFontB=null;
+let cachedHb=null,cachedTfR=null,cachedTfB=null,cachedHbFontR=null,cachedHbFontB=null,pdfResourcesPromise=null;
 async function loadPdfResources(){
-  const [hb,tfR,tfB]=await Promise.all([
-    cachedHb??import('https://unpkg.com/harfbuzzjs@1.4.0').catch(error=>{
-      throw new Error('Could not load the PDF text engine. Check your connection, then reload and try again.',{cause:error});
-    }),
-    cachedTfR??fetchTTF(SARABUN_REGULAR_URLS),
-    cachedTfB??fetchTTF(SARABUN_BOLD_URLS),
-  ]);
-  cachedHb=hb;
-  if(tfR&&!cachedTfR){cachedTfR=tfR;cachedHbFontR=makeHbFont(hb,tfR);}
-  if(tfB&&!cachedTfB){cachedTfB=tfB;cachedHbFontB=makeHbFont(hb,tfB);}
-  return{hb,tfR:cachedTfR,tfB:cachedTfB,hbFontR:cachedHbFontR,hbFontB:cachedHbFontB};
+  if(cachedHb&&cachedTfR&&cachedTfB)return{hb:cachedHb,tfR:cachedTfR,tfB:cachedTfB,hbFontR:cachedHbFontR,hbFontB:cachedHbFontB};
+  if(pdfResourcesPromise)return pdfResourcesPromise;
+  const promise=pdfResourcesPromise=(async()=>{
+    try{
+      const [hb,tfR,tfB]=await Promise.all([
+        cachedHb??import('https://unpkg.com/harfbuzzjs@1.4.0').catch(error=>{
+          throw new Error('Could not load the PDF text engine. Check your connection, then reload and try again.',{cause:error});
+        }),
+        cachedTfR??fetchTTF(SARABUN_REGULAR_URLS),
+        cachedTfB??fetchTTF(SARABUN_BOLD_URLS),
+      ]);
+      if(destroyed)return{hb,tfR:null,tfB:null,hbFontR:null,hbFontB:null};
+      cachedHb=hb;
+      if(tfR&&!cachedTfR){cachedTfR=tfR;cachedHbFontR=makeHbFont(hb,tfR);preparePdfFontTables(tfR,'Sarabun-Regular');}
+      if(tfB&&!cachedTfB){cachedTfB=tfB;cachedHbFontB=makeHbFont(hb,tfB);preparePdfFontTables(tfB,'Sarabun-Bold');}
+      if(!cachedTfR||!cachedTfB){if(pdfResourcesPromise===promise)pdfResourcesPromise=null;}
+      return{hb,tfR:cachedTfR,tfB:cachedTfB,hbFontR:cachedHbFontR,hbFontB:cachedHbFontB};
+    }catch(error){
+      if(pdfResourcesPromise===promise)pdfResourcesPromise=null;
+      throw error;
+    }
+  })();
+  return promise;
 }
 
-// AUTHORIZED REQUIREMENT: Download PDF must remain a single direct-download button across desktop and iPad/iPhone Safari (no two-step Save/Open PDF UI).
+// AUTHORIZED REQUIREMENT: Keep one single #download-pdf ("Download PDF") button across Desktop, iPhone, and iPad Safari. Unsolicited two-button (Save PDF / Open PDF) UI, popups, or extra confirmation steps are strictly prohibited.
 async function exportPDF({onWarning}={}){
   if(destroyed||pdfBusy)return;
   const hosted=typeof onWarning==='function';
@@ -1496,7 +1512,8 @@ function capturePdfLayout(lay){
     node.children.forEach(collect);
   };
   collect(root);
-  const filename=safeFileName(root.synthetic?root.children[0]?.label||'MindMap':root.label)+' Mind-Map.pdf';
+  const rawLabel=root.synthetic?(root.children.find(ch=>ch.kind!=='spacer'&&ch.label.trim())?.label||'MindMap'):(root.label.trim()||'MindMap');
+  const filename=safeFileName(rawLabel)+' Mind-Map.pdf';
   return {nodes,photos,filename,bounds:contentBounds(lay),segments:getConnSegments(lay)};
 }
 
@@ -1534,7 +1551,9 @@ function preparePdfFontTables(tf,bname){
   for(const[cp,g]of tf.u2g)if(!g2u.has(g))g2u.set(g,cp);
   const _fw2=bname.includes('Bold')?'bold':'normal';
   _cx.font=`${_fw2} 1000px ${C.FONT}`;
-  const wVals=Array.from({length:tf.nG},(_,i)=>{const cp=g2u.get(i);return cp&&cp>31?Math.round(_cx.measureText(String.fromCodePoint(cp)).width):Math.round((tf.aw[i]||0)*1000/tf.upm);});
+  const rawWidths=new Uint16Array(tf.nG);
+  for(let i=0;i<tf.nG;i++){const cp=g2u.get(i);rawWidths[i]=cp&&cp>31?Math.round(_cx.measureText(String.fromCodePoint(cp)).width):Math.round((tf.aw[i]||0)*1000/tf.upm);}
+  const wVals=Array.from(rawWidths);
   // Thai combining marks must carry zero PDF advance: their horizontal
   // placement is fully controlled by the TJ kern pairs in renderLabel.
   for(const cp of[...THAI_ABOVE_V,...THAI_TONE]){const gid=tf.u2g.get(cp);if(gid!=null)wVals[gid]=0;}
@@ -1549,7 +1568,7 @@ function preparePdfFontTables(tf,bname){
   const sc=tf.bbox.map(v=>Math.round(v*1000/tf.upm));
   const pA=Math.round(tf.asc*1000/tf.upm),pD=Math.round(tf.desc*1000/tf.upm);
   const dw=Math.round((tf.aw[0]||500)*1000/tf.upm);
-  return(tf.pdfTables={wArr,sc:sc.join(' '),pA,pD,capH:Math.round(pA*0.72),dw,hexBytes:pdfTextEncoder.encode(hex+'>'),tucBytes:pdfTextEncoder.encode(tuc)});
+  return(tf.pdfTables={wVals,rawWidths,wArr,sc:sc.join(' '),pA,pD,capH:Math.round(pA*0.72),dw,hexBytes:pdfTextEncoder.encode(hex+'>'),tucBytes:pdfTextEncoder.encode(tuc)});
 }
 
 function embedTTFFont({set:setObj,setStream},tf,t0Id,cidId,dscId,fid,ucId,bname){
@@ -1590,23 +1609,42 @@ function readPdfRaster(canvas,width,height,paint){
   }finally{canvas.width=canvas.height=1;}
 }
 
-async function addPdfImage(store,images,key,{rgb,alpha,width,height}){
-  const canCompress=typeof CompressionStream==='function';
-  async function writeImage(samples,width,height,colorSpace,mask=''){
-    const id=store.nid();
-    const data=canCompress?new Uint8Array(await new Response(new Blob([samples]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()):samples;
-    const filter=canCompress?' /Filter /FlateDecode':'';
-    store.setStream(id,data,`/Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace ${colorSpace} /BitsPerComponent 8${filter}${mask}`);
-    return id;
+async function deflateBytes(u8){
+  if(typeof CompressionStream!=='function')return u8;
+  const cs=new CompressionStream('deflate');
+  const writer=cs.writable.getWriter();
+  const writePromise=writer.write(u8).then(()=>writer.close());
+  const reader=cs.readable.getReader();
+  const chunks=[];let total=0;
+  for(;;){
+    const {value,done}=await reader.read();
+    if(done)break;
+    chunks.push(value);total+=value.byteLength;
   }
-  const mask=alpha?` /SMask ${await writeImage(alpha,width,height,'/DeviceGray')} 0 R`:'';
-  if(destroyed)return;
-  const id=await writeImage(rgb,width,height,'/DeviceRGB',mask);
-  if(destroyed)return;
-  images.set(key,{name:'Im'+(images.size+1),id});
+  await writePromise;
+  if(chunks.length===1)return chunks[0];
+  const out=new Uint8Array(total);let offset=0;
+  for(const chunk of chunks){out.set(chunk,offset);offset+=chunk.byteLength;}
+  return out;
 }
 
-async function writePdfImages(store,photos,images,scratch){
+function preparePdfImage(store,images,key,{rgb,alpha,width,height}){
+  const canCompress=typeof CompressionStream==='function';
+  const filter=canCompress?' /Filter /FlateDecode':'';
+  const maskId=alpha?store.nid():null;
+  const id=store.nid();
+  const name='Im'+(images.size+1);
+  images.set(key,{name,id});
+  return (async()=>{
+    const [alphaData,rgbData]=await Promise.all([alpha?deflateBytes(alpha):null,deflateBytes(rgb)]);
+    if(destroyed)return;
+    if(maskId!==null)store.setStream(maskId,alphaData,`/Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceGray /BitsPerComponent 8${filter}`);
+    const mask=maskId!==null?` /SMask ${maskId} 0 R`:'';
+    store.setStream(id,rgbData,`/Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8${filter}${mask}`);
+  })();
+}
+
+async function writePdfImages(store,photos,images,scratch,compressions){
   for(const photo of photos.values()){
     let samples;
     try{
@@ -1620,8 +1658,7 @@ async function writePdfImages(store,photos,images,scratch){
       pdfPhotoLease?.release();
       pdfPhotoLease=null;
     }
-    await addPdfImage(store,images,photo.id,samples);
-    if(destroyed)return;
+    compressions.push(preparePdfImage(store,images,photo.id,samples));
   }
 }
 
@@ -1644,6 +1681,11 @@ function pdfLabelRaster(label){
     }
   };
 }
+
+const FIRST_SCRIPT_RE=/[^\p{Script=Common}\p{Script=Inherited}]/u;
+const LATIN_SCRIPT_RE=/\p{Script=Latin}/u;
+const THAI_SARA_AM_RE=/[\u0E33\u0E4D]/;
+const THAI_RUN_RE=/\p{Script=Thai}+/gu;
 
 async function _buildPDF(snapshot,hb,hbFontR,hbFontB,tfR,tfB){
   const PDF_SCALE=0.25;
@@ -1674,12 +1716,12 @@ async function _buildPDF(snapshot,hb,hbFontR,hbFontB,tfR,tfB){
   const{nid,set:setObj,setStream}=store;
   const catId=nid(),pagesId=nid(),pageId=nid(),stmId=nid(),f1Id=nid(),f2Id=nid();
   let f3Id,f3CId,f3DId,f3FId,f3UId;
-  if(tfR){f3Id=nid();f3CId=nid();f3DId=nid();f3FId=nid();f3UId=nid();}
+  if(tfR){f3Id=nid();f3CId=nid();f3DId=nid();f3FId=nid();f3UId=nid();preparePdfFontTables(tfR,'Sarabun-Regular');}
   let f4Id,f4CId,f4DId,f4FId,f4UId;
-  if(tfB){f4Id=nid();f4CId=nid();f4DId=nid();f4FId=nid();f4UId=nid();}
+  if(tfB){f4Id=nid();f4CId=nid();f4DId=nid();f4FId=nid();f4UId=nid();preparePdfFontTables(tfB,'Sarabun-Bold');}
   const fontRes=`/F1 ${f1Id} 0 R /F2 ${f2Id} 0 R`+(tfR?` /F3 ${f3Id} 0 R`:'')+(tfB?` /F4 ${f4Id} 0 R`:'');
-  const images=new Map(),scratch=document.createElement('canvas');
-  if(snapshot.photos.size)await writePdfImages(store,snapshot.photos,images,scratch);
+  const images=new Map(),scratch=document.createElement('canvas'),compressions=[];
+  if(snapshot.photos.size)await writePdfImages(store,snapshot.photos,images,scratch,compressions);
   if(destroyed)return;
   const renderImage=(key,x,y,w,h)=>{
     const {name}=images.get(key);
@@ -1701,11 +1743,11 @@ async function _buildPDF(snapshot,hb,hbFontR,hbFontB,tfR,tfB){
     // HarfBuzz handles it via GSUB rules internally.
     // Phase 2A: repair Latin-first Thai sara-am/nikhahit labels with runs.
     // Keep Thai-first/non-Thai labels on the original whole-buffer path.
-    const firstScript=label.match(/[^\p{Script=Common}\p{Script=Inherited}]/u);
+    const firstScript=label.match(FIRST_SCRIPT_RE);
     const runs=[];
-    if(firstScript&&/\p{Script=Latin}/u.test(firstScript[0])&&/[\u0E33\u0E4D]/.test(label)){
+    if(firstScript&&LATIN_SCRIPT_RE.test(firstScript[0])&&THAI_SARA_AM_RE.test(label)){
       let start=0;
-      for(const match of label.matchAll(/\p{Script=Thai}+/gu)){
+      for(const match of label.matchAll(THAI_RUN_RE)){
         if(match.index>start)runs.push({start,length:match.index-start,thai:false});
         runs.push({start:match.index,length:match[0].length,thai:true});
         start=match.index+match[0].length;
@@ -1715,14 +1757,18 @@ async function _buildPDF(snapshot,hb,hbFontR,hbFontB,tfR,tfB){
     const glyphs=[];
     for(const run of runs.length?runs:[null]){
       const buf=new hb.Buffer();
-      // Pinned addText uses UTF-16 offsets and retains full-label context;
-      // returned clusters are label-relative, including surrogate pairs.
-      if(run)buf.addText(label,run.start,run.length);
-      else buf.addText(label);
-      if(run&&run.thai)buf.setScript('Thai');
-      buf.guessSegmentProperties();
-      hb.shape(hbFont,buf);          // full GSUB + GPOS pass
-      for(const g of buf.getGlyphInfosAndPositions())glyphs.push(g);
+      try{
+        // Pinned addText uses UTF-16 offsets and retains full-label context;
+        // returned clusters are label-relative, including surrogate pairs.
+        if(run)buf.addText(label,run.start,run.length);
+        else buf.addText(label);
+        if(run&&run.thai)buf.setScript('Thai');
+        buf.guessSegmentProperties();
+        hb.shape(hbFont,buf);          // full GSUB + GPOS pass
+        for(const g of buf.getGlyphInfosAndPositions())glyphs.push(g);
+      }finally{
+        buf.destroy?.();
+      }
     }
     // Glyph zero is .notdef. Use the browser font stack for the intact line.
     if(glyphs.some(g=>g.codepoint===0))return null;
@@ -1775,12 +1821,19 @@ async function _buildPDF(snapshot,hb,hbFontR,hbFontB,tfR,tfB){
   const pdfStrW=(label,isB,fs)=>{
     const tf=(isB&&tfB)?tfB:(tfR||tfB);
     if(!tf)return mW(label,fs,isB?'bold':'normal')*PDF_SCALE;
-    _cx.font=`${isB?'bold':'normal'} 1000px ${C.FONT}`;
-    let w=0;
+    const {wVals,rawWidths}=preparePdfFontTables(tf,(isB&&tfB)?'Sarabun-Bold':tfR?'Sarabun-Regular':'Sarabun-Bold');
+    const fw=isB?'bold':'normal';
+    let fontSet=false,w=0;
     for(const ch of label){
       const cp=ch.codePointAt(0);
-      if(cp>31)w+=Math.round(_cx.measureText(String.fromCodePoint(cp)).width);
-      else{const gid=tf.u2g.get(cp)||0;w+=Math.round((tf.aw[gid]||0)*1000/tf.upm);}
+      if(cp>31){
+        const gid=tf.u2g.get(cp);
+        if(gid!=null&&wVals[gid]!==0){w+=rawWidths[gid];continue;}
+        if(!fontSet){_cx.font=`${fw} 1000px ${C.FONT}`;fontSet=true;}
+        w+=Math.round(_cx.measureText(String.fromCodePoint(cp)).width);
+      }else{
+        const gid=tf.u2g.get(cp)||0;w+=Math.round((tf.aw[gid]||0)*1000/tf.upm);
+      }
     }
     return w*fs*PDF_SCALE/1000;
   };
@@ -1794,13 +1847,13 @@ async function _buildPDF(snapshot,hb,hbFontR,hbFontB,tfR,tfB){
       const key=JSON.stringify([label.text,label.bold,label.fs,label.color]);
       if(!images.has(key)){
         const samples=readPdfRaster(scratch,raster.width,raster.height,raster.paint);
-        await addPdfImage(store,images,key,samples);
-        if(destroyed)return;
+        compressions.push(preparePdfImage(store,images,key,samples));
       }
       ops.push(renderImage(key,x+label.x+raster.x,label.y+raster.y,raster.w,raster.h));
     }
     for(const box of placements)ops.push(renderImage(box.id,box.x,box.y,box.w,box.h));
   }
+  if(compressions.length){await Promise.all(compressions);if(destroyed)return;}
 
   const imageRes=images.size
     ? ' /XObject << '+Array.from(images.values(),({name,id})=>`/${name} ${id} 0 R`).join(' ')+' >>' : '';
@@ -1832,11 +1885,15 @@ async function _buildPDF(snapshot,hb,hbFontR,hbFontB,tfR,tfB){
   return new Blob([pdfBytes],{type:'application/octet-stream'});
 }
 
+// AUTHORIZED REQUIREMENT: Direct single-button PDF download hardened for iPadOS WebKit; never replace with two-button Save/Open UI.
 function downloadPDF(blob,filename){
   const url=URL.createObjectURL(blob);
   const a=document.createElement('a');
-  a.href=url;a.download=filename;a.hidden=true;
-  objectURLs.add(url);container.appendChild(a);a.click();a.remove();
+  a.href=url;a.download=filename;a.rel='noopener';a.style.display='none';
+  objectURLs.add(url);
+  (document.body||container).appendChild(a);
+  a.click();
+  setTimeout(()=>a.remove(),0);
   // Let the browser finish taking ownership of the file before releasing its URL.
   setTimeout(()=>{if(objectURLs.delete(url))URL.revokeObjectURL(url);},60000);
 }
@@ -2793,7 +2850,7 @@ function destroy(){
   if(destroyed)return;
   if(drawFrame!==null){cancelAnimationFrame(drawFrame);drawFrame=null;}
   cancelGestures();clearMapPhotos();destroyed=true;pendingColor=false;parsedSourceRoot=null;highlightCache=null;searchQuery='';
-  _capFracCache.clear();_inkCache.clear();_mwCache.clear();_thaiCache.clear();cachedHb=cachedTfR=cachedTfB=cachedHbFontR=cachedHbFontB=null;
+  _capFracCache.clear();_inkCache.clear();_mwCache.clear();_thaiCache.clear();cachedHb=cachedTfR=cachedTfB=cachedHbFontR=cachedHbFontB=pdfResourcesPromise=null;
   pdfPhotoLease?.release();pdfPhotoLease=null;
   observer.disconnect();listeners.forEach(remove=>remove());
   timers.forEach(id=>window.clearTimeout(id));frames.forEach(id=>window.cancelAnimationFrame(id));
@@ -2806,5 +2863,5 @@ if(opts.settings)setSettings(opts.settings);
 if(!ownsFont)loadFonts();
 return{setText,fit,getSettings,setSettings,exportPDF,resetView,destroy,setViewportInsets,getSettingBounds,setChromeOcclusion,setColorSeed,setSearchQuery,zoomToNode,cancelNodeZoom};
 }
-window.MindMap={version:'1.21.11',apiVersion:1,capabilities:['text-input','photo-attachments-v1','node-title-lines','viewport-fit','settings-v1','pdf-export','pdf-photo-export-v1','reset-view','placeholderNodes','viewport-insets','settings-bounds','chrome-occlusion','live-viewport-fit','color-seed-only','node-descriptions','branch-layout-v1','branch-layout-v2','root-layout-v1','root-order-v1','branch-scale-v1','branch-length-limit-v1','canvas-interaction-v1','search-highlight-v1','node-presentation-v1','node-presentation-v2','node-presentation-v3','confirmed-single-tap-v1','outline-reveal-v1','zoom-to-node-v1'],mount};
+window.MindMap={version:'1.21.12',apiVersion:1,capabilities:['text-input','photo-attachments-v1','node-title-lines','viewport-fit','settings-v1','pdf-export','pdf-photo-export-v1','reset-view','placeholderNodes','viewport-insets','settings-bounds','chrome-occlusion','live-viewport-fit','color-seed-only','node-descriptions','branch-layout-v1','branch-layout-v2','root-layout-v1','root-order-v1','branch-scale-v1','branch-length-limit-v1','canvas-interaction-v1','search-highlight-v1','node-presentation-v1','node-presentation-v2','node-presentation-v3','confirmed-single-tap-v1','outline-reveal-v1','zoom-to-node-v1'],mount};
 })();

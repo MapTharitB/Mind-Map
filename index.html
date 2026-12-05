@@ -191,6 +191,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans
     <div class="map-controls" hidden>
       <button id="map-more" class="shell-button" aria-label="Mind Map Layout" aria-expanded="false" aria-controls="map-options">⋯</button>
       <div id="map-options" hidden>
+        <!-- AUTHORIZED REQUIREMENT: Keep one single #download-pdf ("Download PDF") button across Desktop, iPhone, and iPad Safari. Unsolicited two-button (Save PDF / Open PDF) UI, popups, or extra confirmation steps are strictly prohibited. -->
         <button id="download-pdf" class="shell-button" hidden>Download PDF</button>
         <div id="settings-controls" hidden>
           <div class="sep pdf-divider" role="separator"></div>
@@ -244,7 +245,7 @@ if(ipadSafariShell)document.documentElement.classList.add('ipad-safari-shell');
    A tag or full commit is a pin; @main/@latest is floating. No fallback version. */
 const MODULES = {
   outliner: { src: './outliner.js', v: '1.26.4' },
-  mindmap: { src: './mindmap.js', v: '1.21.11' }
+  mindmap: { src: './mindmap.js', v: '1.21.12' }
 };
 // BEGIN SYNC FILTER
 function isBlankOutlineText(text) {
@@ -1577,17 +1578,19 @@ function showAppNotice(message){
   if(outline&&window.Outliner.capabilities.includes('toast-v1')&&typeof outline.showToast==='function')outline.showToast(message);
   else report('Mind Map',message);
 }
-// AUTHORIZED REQUIREMENT: Keep a single Download PDF button across desktop and iPad Safari; do not introduce extra Save/Open PDF buttons or confirmation steps.
+// AUTHORIZED REQUIREMENT: Keep one single #download-pdf ("Download PDF") button across Desktop, iPhone, and iPad Safari. Unsolicited two-button (Save PDF / Open PDF) UI, popups, or extra confirmation steps are strictly prohibited.
 $('download-pdf').addEventListener('click',async event=>{
   const button=event.currentTarget,instance=map;
   if(button.disabled||!supports('pdf-export','exportPDF'))return;
   button.disabled=true;
   try{
-    // Flush synchronously when standard sync returns boolean so iPad Safari transient user activation survives into exportPDF().
-    dirty=true;
-    const sync=flushSync();
-    const ready=sync&&typeof sync.then==='function'?await sync:sync;
-    if(!ready||map!==instance)return;
+    // Only flush when dirty or settingsPending so clean maps skip redundant projection/layout inside iPad Safari's user-activation window.
+    if(dirty||settingsPending){
+      if(settingsPending)dirty=true;
+      const sync=flushSync(true);
+      const ready=sync&&typeof sync.then==='function'?await sync:sync;
+      if(!ready||map!==instance)return;
+    }
     if(supports('pdf-photo-export-v1','exportPDF'))await instance.exportPDF({onWarning:showAppNotice});
     else await instance.exportPDF();
     if(map===instance)refreshSettings();
