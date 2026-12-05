@@ -4,7 +4,7 @@ The current subject-workspace section at the end supersedes historical scope and
 
 **Expand to Level** in top More applies to the current branch. Direct children are level 1. Press Enter or leave the field to apply the number. Values outside the available range use the nearest limit. The arrows update immediately, including during a hold or drag. A submitted number enables Sync Collapse. The number is bright whenever the field is enabled. It dims when the field is disabled.
 
-Unpublished local build: **Outliner1.26.4 / MindMap1.21.12 / API1**. The latest presentation and text-file notes at the end of this document supersede older release notes. Outliner 1.17.1 corrects the measured iPad Safari scroll reset on branch toggles. The owner confirmed the scroll fix in physical iPad Safari. Outliner 1.24.4 centers the same branch triangle in both directions on desktop and iPad. The iPad retains its larger chevron touch targets and always-visible row controls. Physical Safari file handling remains pending. The previously recorded large-font PDF export constraint remains open. Outliner redraws keep a visible row at the same height whenever the remaining scroll range allows it. Deleting rows, editing the outline, and using Undo or Redo use the same rule. A map reveal still centers its target, and keyboard editing scrolls as needed to show the caret, including after Delete and Cut. Delete in the node More menu and the photo thumbnail remove button leave text editing unfocused on desktop and iPad.
+Unpublished local build: **Outliner1.26.5 / MindMap1.21.12 / API1**. The latest presentation and text-file notes at the end of this document supersede older release notes. Outliner 1.17.1 corrects the measured iPad Safari scroll reset on branch toggles. The owner confirmed the scroll fix in physical iPad Safari. Outliner 1.24.4 centers the same branch triangle in both directions on desktop and iPad. The iPad retains its larger chevron touch targets and always-visible row controls. Physical Safari file handling remains pending. The previously recorded large-font PDF export constraint remains open. Outliner redraws keep a visible row at the same height whenever the remaining scroll range allows it. Deleting rows, editing the outline, and using Undo or Redo use the same rule. A map reveal still centers its target, and keyboard editing scrolls as needed to show the caret, including after Delete and Cut. Delete in the node More menu and the photo thumbnail remove button leave text editing unfocused on desktop and iPad.
 
 Multiline titles in horizontal sibling rows and separate trees start centered. If a left-side child connector misses the last visible title line, the title shares a left edge that brings the line over the connector. This also applies in Down columns. Descriptions retain their independent alignment.
 
@@ -55,7 +55,7 @@ All three runtime files are classic scripts. Only `index.html` knows both module
 
 V1 baseline, owner-designated 2026-10-16: `Outliner.version === '1.5.2'`, `MindMap.version === '1.5.1'`; both `apiVersion === 1`. The immutable rollback package is `snapshots/V1/app/` outside this upload folder. Owner visual checklist results are not recorded. Each global includes `version`, integer `apiVersion`, `capabilities` and `mount(container, opts = {})`. The same versions/API are in module header comments. Supply a connected Element with usable dimensions, the host theme below, and inherited fonts. Methods belong to the returned instance, not the global.
 
-Outliner capabilities (`Outliner.version === '1.26.4'`, `apiVersion === 1`; also exports static helpers `createNumericStepper` and `bindNumericInputs`): `outline-reveal-v1`, `zoom-to-node-v1`, `snapshot-v1`, `photo-attachments-v1`, `node-title-lines`, `change-event`, `toggle-event`, `zoom-event`, `storage-feedback`, `toast-v1`, `pane-controls`, `header-content`, `host-history`, `subject-workspace-v2`, `subject-management-v2`, `topic-focus-v1`, `outline-focus-history-v1`, `focus-collapse-v1`, `focus-expansion-v1`, `search-query-v1`, `node-presentation-v1`, `node-presentation-v2`, `node-presentation-v3`, `numeric-stepper-v1`, `numeric-select-all-v1`, `numeric-input-commit-v1`, `adjustment-history-v1`, `expansion-level-event-v1`.
+Outliner capabilities (`Outliner.version === '1.26.5'`, `apiVersion === 1`; also exports static helpers `createNumericStepper` and `bindNumericInputs`): `outline-reveal-v1`, `zoom-to-node-v1`, `snapshot-v1`, `photo-attachments-v1`, `node-title-lines`, `change-event`, `toggle-event`, `zoom-event`, `storage-feedback`, `toast-v1`, `pane-controls`, `header-content`, `host-history`, `subject-workspace-v2`, `subject-management-v2`, `topic-focus-v1`, `outline-focus-history-v1`, `focus-collapse-v1`, `focus-expansion-v1`, `search-query-v1`, `node-presentation-v1`, `node-presentation-v2`, `node-presentation-v3`, `numeric-stepper-v1`, `numeric-select-all-v1`, `numeric-input-commit-v1`, `adjustment-history-v1`, `expansion-level-event-v1`.
 
 | Outliner method | Contract |
 |---|---|
@@ -155,7 +155,7 @@ Edit the single commented `MODULES` block in `index.html`:
 
 ```js
 const MODULES = {
-  outliner: { src: './outliner.js', v: '1.26.4' },
+  outliner: { src: './outliner.js', v: '1.26.5' },
   mindmap: { src: './mindmap.js', v: '1.21.12' }
 };
 ```
@@ -179,7 +179,7 @@ A first open without saved data shows one empty bullet and a blank map, with no 
 
 | Key / Store | Owner | Default/content |
 |---|---|---|
-| `outliner-v1` | Outliner | JSON `{root,zoom,workspaceVersion:1}` (or `{root,zoom}` in standalone mode); skips identical repeated writes |
+| `outliner-v1` | Outliner | JSON `{root,zoom,workspaceVersion:1,focusViews?}` (or `{root,zoom,focusViews?}` in standalone mode); skips identical repeated writes |
 | `moa:workspace:legacy` | Outliner | Exact pre-migration `outliner-v1` JSON string preserved once before subject migration |
 | `moa:outliner:homeTextStyle` | Outliner | `'hierarchy'` (default) or `'plain'` shared across Home and Focus |
 | `moa:photos` (IndexedDB) | Outliner | Object store `images` holding `{detail, thumb}` resized photo blobs keyed by 32-hex IDs |
@@ -854,3 +854,10 @@ Outliner1.26.4 / MindMap1.21.12 / API1. **Authorized permanent UI requirement:**
 - **Single-flight resource loading & sync fast-path (`mindmap.js`, `index.html`):** Deduplicated concurrent `loadPdfResources()` calls behind a shared `pdfResourcesPromise` (cleared on partial font failure or `destroy()`) that pre-computes `preparePdfFontTables()` immediately on TTF arrival. Removed the unconditional `dirty = true` forced re-projection in `#download-pdf`'s click listener so clean maps skip redundant `readProjection()` / `setText()` / synchronous relayout passes before `exportPDF()`.
 - **Hotspot optimization & WebKit anchor lifecycle (`mindmap.js`):** Reused cached 1000-unit glyph widths (`wVals` / `rawWidths`) from `preparePdfFontTables()` inside `pdfStrW`, hoisted script/Thai regular expressions out of `renderLabel`, explicitly freed `hb.Buffer` instances (`buf.destroy?.()`), parallelized `CompressionStream('deflate')` across photos and missing-glyph label rasters via `deflateBytes` + `Promise.all` in deterministic object-ID order so large maps complete well inside iPadOS Safari's transient user-activation window, and hardened `downloadPDF` to append `<a rel="noopener" style="display:none">` to `document.body` (outside inert-managed host containers) with deferred `setTimeout(() => a.remove(), 0)` cleanup.
 - `outliner.js` (`1.26.4`), API1, capabilities, storage schemas, and PDF 1.4 visual/byte geometry are unchanged.
+
+## Persistent Outliner expand/collapse state across reloads — Outliner 1.26.5
+
+Outliner1.26.5 / MindMap1.21.12 / API1. Supersedes earlier transient-reload Focus-visit notes so expand/collapse states persist accurately across page refreshes at both Subject Home and nested Focus views.
+
+- **Subject Home boundary alignment (`outliner.js`, `index.html`):** `enterFocus` and `reconcileFocusVisits` reuse `isHome(...)` so Subject Home never creates an ephemeral `focusVisits` overlay shadowing `node.open` on `root.children` topics. Expanding or collapsing topics at Subject Home now mutates and saves `node.open` directly, and legacy shadow entries at Subject Home self-heal cleanly on load. `projectOutline` in `index.html` reads `node.open` directly at Subject Home and consults `focusViews` only when `mapFocusNode` is active.
+- **Standardized `focusViews` persistence (`outliner.js`):** Reused `assembleSnap` and a shared `restoreFocusViews` / `validFocusViews` path so active nested Focus expand/collapse states (`focusViews`) are saved in `outliner-v1` alongside `{root, zoom, workspaceVersion}` and restored on reload without introducing extra storage keys or duplicate serialization code. Removed unused `historyRootEqual`. `mindmap.js` (`1.21.12`) and API1 are unchanged.

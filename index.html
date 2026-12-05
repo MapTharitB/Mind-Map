@@ -244,7 +244,7 @@ if(ipadSafariShell)document.documentElement.classList.add('ipad-safari-shell');
    Relative sources get an encoded v query. Absolute HTTPS pins stay unchanged.
    A tag or full commit is a pin; @main/@latest is floating. No fallback version. */
 const MODULES = {
-  outliner: { src: './outliner.js', v: '1.26.4' },
+  outliner: { src: './outliner.js', v: '1.26.5' },
   mindmap: { src: './mindmap.js', v: '1.21.12' }
 };
 // BEGIN SYNC FILTER
@@ -285,7 +285,7 @@ function projectOutline(snapshot, syncCollapse, syncFocus, presentationSupported
   const selectedView = syncFocus && snapshot.topicViews?.find(view => view.subjectId === snapshot.subjectId && view.active);
   const selected = selectedView ? new Set(selectedView.ids) : null;
   const start = mapFocusNode ? [mapFocusNode] : selected ? topics.filter(node => selected.has(node.id)) : topics;
-  const focusView = snapshot.focusViews?.find(view => view.id === (mapFocusNode?.id ?? (syncFocus && atSubjectHome ? snapshot.subjectId : null)));
+  const focusView = mapFocusNode ? snapshot.focusViews?.find(view => view.id === mapFocusNode.id) : null;
   const expansion = focusView ? new Map(focusView.expansion) : null;
   const collapseAnchor = snapshot.focusViews || sharedFocusCollapse ? null : zoomNode;
   const included=node=>surviving.has(node)&&node.kind!=='spacer',canonicalRoots=(snapshot.subjectId !== undefined ? snapshot.tree.flatMap(subject => subject.children) : snapshot.tree).filter(included);

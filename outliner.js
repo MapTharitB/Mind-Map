@@ -1,4 +1,4 @@
-/* Outliner version 1.26.4 | apiVersion 1. Classic, single-instance mountable module. */
+/* Outliner version 1.26.5 | apiVersion 1. Classic, single-instance mountable module. */
 (function () {
 // One DOM-only numeric lifecycle, shared by the editor and optional shell adapters.
 function createNumericStepper(config){
@@ -1310,6 +1310,15 @@ const focusVisits = [];
 function snapshotFocusViews() {
   return focusVisits.map(({id, expansion}) => ({id, expansion:[...expansion]}));
 }
+function validFocusViews(views, ids) {
+  return views === undefined || Array.isArray(views) && views.every(view =>
+    view && Number.isSafeInteger(view.id) && ids.has(view.id) && Array.isArray(view.expansion) &&
+    view.expansion.every(entry => Array.isArray(entry) && entry.length === 2 && Number.isSafeInteger(entry[0]) && typeof entry[1] === 'boolean'));
+}
+function restoreFocusViews(views = []) {
+  focusVisits.length = 0;
+  for (const {id, expansion} of views) focusVisits.push({id, expansion:new Map(expansion)});
+}
 function viewOpen(node, visit = focusVisits.at(-1)) {
   return visit?.expansion.get(node.id) ?? node.open;
 }
@@ -1331,10 +1340,10 @@ function isWithin(node, ancestorId) {
 function enterFocus(node) {
   // Retain ancestor visits and inherit only the expansion visible in the source.
   while (focusVisits.length && !isWithin(node, focusVisits.at(-1).id)) focusVisits.pop();
-  if (node === root || focusVisits.at(-1)?.id === node.id) return;
+  if (isHome(node) || focusVisits.at(-1)?.id === node.id) return;
   const source = focusVisits.at(-1);
   let visible = true;
-  for (let parent = par.get(node); parent && parent !== root; parent = par.get(parent)) {
+  for (let parent = par.get(node); parent && !isHome(parent); parent = par.get(parent)) {
     if (!viewOpen(parent, source)) { visible = false; break; }
     if (parent.id === source?.id) break;
   }
@@ -1353,19 +1362,21 @@ function reconcileFocusVisits(nodes) {
   let parent = root;
   for (let i = 0; i < focusVisits.length; i++) {
     const visit = focusVisits[i], node = nodes.get(visit.id);
-    if (!node || !isWithin(node, parent.id)) {
+    if (!node || isHome(node) || parent !== root && node === parent || !isWithin(node, parent.id)) {
       focusVisits.length = i;
-      zoom = parent;
-      sOver.clear();
+      if (!node || !isWithin(node, parent.id)) {
+        zoom = parent;
+        sOver.clear();
+      }
       invalidateVis();
-      return;
+      break;
     }
     for (const id of visit.expansion.keys()) {
-      if (!nodes.has(id)) visit.expansion.delete(id);
+      if (!nodes.has(id) || !isWithin(nodes.get(id), visit.id)) visit.expansion.delete(id);
     }
     parent = node;
   }
-  if (!focusVisits.length && zoom !== root) enterFocus(zoom);
+  if (!isHome(zoom) && focusVisits.at(-1)?.id !== zoom.id) enterFocus(zoom);
 }
 let saveBlocked = false, blockedTree = null, loadedPresentationSnapshot = null;
 let workspaceVersion = 0, migrationFailed = false, lastSavedValue = null;
@@ -1504,11 +1515,13 @@ function load() {
         if(n.mapSize!==undefined)n.mapSize=mapSizeUnits(n.mapSize)/MAP_SIZE_UNITS;if(n.mapSize===1)delete n.mapSize;ids.add(n.id); for (const child of n.children) stack.push(child);
       }
       if (d.workspaceVersion !== undefined && d.workspaceVersion !== 1) throw new Error('Unsupported workspace version');
+      if (!validFocusViews(d.focusViews, ids)) throw new Error('Invalid outline focus views');
       workspaceVersion = d.workspaceVersion ?? 0;
       lastSavedValue = s;
       root = updateUidFromTree(d.root);
       separatePhotoText(root);
       zoom = find(root, d.zoom) || root;
+      restoreFocusViews(d.focusViews);
       loadedPresentationSnapshot=snap(false);
       return;
     }
@@ -1564,13 +1577,11 @@ function openPlaceholderOwner(node) {
 const placeholderReplacer = (k, v) => k === 'children' && phNode && v.length === 1 && v[0] === phNode && !phNode.text ? [] : v;
 let latestRootJson = null;
 const serializeRoot = () => JSON.stringify(root, placeholderReplacer);
-function assembleSnap(rootJson, includeFocus = true) {
+function assembleSnap(rootJson, includeTopicViews = true) {
   let out = `{"root":${rootJson},"zoom":${JSON.stringify(zoom.id)}`;
   if (workspaceVersion) out += `,"workspaceVersion":${JSON.stringify(workspaceVersion)}`;
-  if (includeFocus) {
-    out += `,"topicViews":${JSON.stringify(snapshotTopicViews())}`;
-    if (focusVisits.length) out += `,"focusViews":${JSON.stringify(snapshotFocusViews())}`;
-  }
+  if (includeTopicViews) out += `,"topicViews":${JSON.stringify(snapshotTopicViews())}`;
+  if (focusVisits.length) out += `,"focusViews":${JSON.stringify(snapshotFocusViews())}`;
   return out + '}';
 }
 const snap = (includeFocus = true) => assembleSnap(serializeRoot(), includeFocus);
@@ -1606,7 +1617,6 @@ function extractRootJson(snapStr) {
   const idx = snapStr.lastIndexOf(',"zoom":');
   return idx > 8 && snapStr.startsWith('{"root":') ? snapStr.slice(8, idx) : JSON.stringify(JSON.parse(snapStr).root);
 }
-function historyRootEqual(a, b) { return !!b && extractRootJson(a) === extractRootJson(b); }
 function appendHistory(entry) {
   entry = compactHistoryEntry(entry);
   hist.length = hi + 1; hist.push(entry);
@@ -1750,8 +1760,7 @@ function restore(i, scrollNodeId) {
   const keepIds = [...sKeep].map(n => n.id), overIds = [...sOver].map(([n, v]) => [n.id, v]);
   root = updateUidFromTree(d.root); zoom = find(root, d.zoom) || root; sel.clear();
   restoreTopicViews(d.topicViews);
-  focusVisits.length = 0;
-  for (const {id, expansion} of d.focusViews ?? []) focusVisits.push({id, expansion:new Map(expansion)});
+  restoreFocusViews(d.focusViews);
   sKeep.clear(); keepIds.forEach(id => { const n = find(root, id); if (n) sKeep.add(n); });
   sOver.clear(); overIds.forEach(([id, v]) => { const n = find(root, id); if (n) sOver.set(n, v); });
   invalidateVis();
@@ -2559,7 +2568,7 @@ function clearMountedTree() {
 }
 function drawOutline(scrollNodeId) {
   ensureSubjectHome();
-  const nodes = zoom !== root || focusVisits.length ? new Map() : null;
+  const nodes = !isHome() || focusVisits.length ? new Map() : null;
   par = new Map(); buildPar(root, nodes);
   if (nodes) reconcileFocusVisits(nodes);
   ensureSubjectHome();
@@ -5266,5 +5275,5 @@ if (!persistRequested) {
 initializePublication();
 return { on, getSnapshot, revealNode, acquirePhoto: photoService.acquire, getSearchQuery, destroy, showToast: toast, reportSaveFailure, setPaneMode, commitHostHistory, runHistory, getWorkspace, navigateTo, createSubject, renameSubjects, deleteSubject, clearSubject:clearAll, prepareWorkspaceChange, setTopicFocus, beginHostAdjustment, endHostAdjustment };
 }
-window.Outliner = { version: '1.26.4', apiVersion: 1, capabilities: ['outline-reveal-v1', 'zoom-to-node-v1', 'snapshot-v1', 'photo-attachments-v1', 'node-title-lines', 'change-event', 'toggle-event', 'zoom-event', 'storage-feedback', 'toast-v1', 'pane-controls', 'header-content', 'host-history', 'subject-workspace-v2', 'subject-management-v2', 'topic-focus-v1', 'outline-focus-history-v1', 'focus-collapse-v1', 'focus-expansion-v1', 'search-query-v1', 'node-presentation-v1', 'node-presentation-v2', 'node-presentation-v3', 'numeric-stepper-v1', 'numeric-select-all-v1', 'numeric-input-commit-v1', 'adjustment-history-v1', 'expansion-level-event-v1'], createNumericStepper, bindNumericInputs, mount };
+window.Outliner = { version: '1.26.5', apiVersion: 1, capabilities: ['outline-reveal-v1', 'zoom-to-node-v1', 'snapshot-v1', 'photo-attachments-v1', 'node-title-lines', 'change-event', 'toggle-event', 'zoom-event', 'storage-feedback', 'toast-v1', 'pane-controls', 'header-content', 'host-history', 'subject-workspace-v2', 'subject-management-v2', 'topic-focus-v1', 'outline-focus-history-v1', 'focus-collapse-v1', 'focus-expansion-v1', 'search-query-v1', 'node-presentation-v1', 'node-presentation-v2', 'node-presentation-v3', 'numeric-stepper-v1', 'numeric-select-all-v1', 'numeric-input-commit-v1', 'adjustment-history-v1', 'expansion-level-event-v1'], createNumericStepper, bindNumericInputs, mount };
 })();
