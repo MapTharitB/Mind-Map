@@ -243,7 +243,7 @@ if(ipadSafariShell)document.documentElement.classList.add('ipad-safari-shell');
    Relative sources get an encoded v query. Absolute HTTPS pins stay unchanged.
    A tag or full commit is a pin; @main/@latest is floating. No fallback version. */
 const MODULES = {
-  outliner: { src: './outliner.js', v: '1.26.3' },
+  outliner: { src: './outliner.js', v: '1.26.4' },
   mindmap: { src: './mindmap.js', v: '1.21.11' }
 };
 // BEGIN SYNC FILTER
@@ -750,14 +750,15 @@ function createMapFocusController(){
       const valid=new Set(subject.lectures.map(node=>node.id));
       const ids=[...list.querySelectorAll('input:checked')].map(input=>Number(input.value)).filter(id=>valid.has(id));
       if(!outline.setTopicFocus(subject.id,ids)){ $('lecture-error').textContent='Could not focus these topics. Please try again.';return; }
-      state.syncFocus=true;persist();refresh();scheduleSync();
+      if(current.focusTopics||outline.getWorkspace().focusTopics){state.syncFocus=true;persist();refresh();scheduleSync();}
+      else refresh();
     }
     closePicker(event.submitter?.matches(':focus-visible')??false);
   });
   // One fit intent uses the existing projection/viewport completion lifecycle.
   function acknowledge(expected,signature){if(fitIntent&&generation===expected)fitIntent.projection=signature;}
   function updateFit(current=outline.getWorkspace()){
-    const key=JSON.stringify([current.subjectId,state.syncFocus?[current.zoomId,current.topicViews]:null]);
+    const key=JSON.stringify([current.subjectId,state.syncFocus?[current.zoomId,current.topicViews.filter(view=>view.active)]:null]);
     if(key===scopeKey)return;
     scopeKey=key;controlsLayoutEpoch++;cancelNodeZoom();generation++;
     fitIntent={projection:null,dispatch:null};

@@ -1,4 +1,4 @@
-/* Outliner version 1.26.3 | apiVersion 1. Classic, single-instance mountable module. */
+/* Outliner version 1.26.4 | apiVersion 1. Classic, single-instance mountable module. */
 (function () {
 // One DOM-only numeric lifecycle, shared by the editor and optional shell adapters.
 function createNumericStepper(config){
@@ -1416,6 +1416,7 @@ function guardTopicBoundary(blocked) {
   if (blocked) toast('Show the full subject to change topics across hidden branches.');
   return blocked;
 }
+const realTopics = subject => realChildren(subject).filter(node => node.kind !== 'spacer');
 function reconcileTopicViews() {
   const next = new Map();
   for (const subject of root.children) {
@@ -1426,23 +1427,43 @@ function reconcileTopicViews() {
     }
     if (!view) continue;
     for (const id of view.ids) if (!ids.has(id)) view.ids.delete(id);
-    const hasTopic = realChildren(subject).some(node => node.kind !== 'spacer' && view.ids.has(node.id));
+    const topics = realTopics(subject);
+    const hasTopic = topics.some(node => view.ids.has(node.id));
     if (view.active && !hasTopic) {
       view.active = false;
       toast('No selected topics remain. Showing the full subject.');
     }
-    if (!view.active && !hasTopic) topicViews.delete(subject.id);
+    if (!hasTopic || topics.every(node => view.ids.has(node.id))) topicViews.delete(subject.id);
   }
   for (const id of topicViews.keys()) if (!root.children.some(node => node.id === id)) topicViews.delete(id);
   topicOwners = next;
   invalidateVis();
 }
 function setTopicFocus(subjectId, ids, {active = true} = {}) {
-  if (destroyed || !opts.subjectWorkspace || workspaceVersion !== 1 || typeof active !== 'boolean') return false;
+  if (destroyed || historyComposing || historyBusy || !opts.subjectWorkspace || workspaceVersion !== 1 || typeof active !== 'boolean') return false;
   const subject = root.children.find(node => node.id === subjectId && node.kind !== 'spacer');
-  if (!subject || !Array.isArray(ids) || ids.some(id => !realChildren(subject).some(node => node.id === id)) || active && !ids.length || !prepareWorkspaceChange()) return false;
+  const validIds = subject && new Set(realChildren(subject).map(node => node.id));
+  if (!subject || !Array.isArray(ids) || ids.some(id => !validIds.has(id))) return false;
+  const nextIds = new Set(ids), topics = realTopics(subject);
+  const hasTopic = topics.some(node => nextIds.has(node.id));
+  if (active && !hasTopic) return false;
+  const allSelected = !hasTopic || topics.every(node => nextIds.has(node.id));
+  const nextActive = active && !allSelected;
+  const prev = topicViews.get(subjectId), wasActive = !!prev?.active;
+  const sameIds = allSelected ? !prev : (!!prev && prev.ids.size === nextIds.size && [...nextIds].every(id => prev.ids.has(id)));
+  if (!nextActive && !wasActive) {
+    if (!sameIds) {
+      if (allSelected) topicViews.delete(subjectId);
+      else topicViews.set(subjectId, {active:false, ids:nextIds});
+      invalidateVis(); save(false); schedulePublication();
+    }
+    return true;
+  }
+  if (wasActive && nextActive && sameIds && zoom === subject) return true;
+  if (!prepareWorkspaceChange()) return false;
   blurOutlineText(); endSearch(false);
-  topicViews.set(subjectId, {active, ids:new Set(ids)});
+  if (allSelected) topicViews.delete(subjectId);
+  else topicViews.set(subjectId, {active:nextActive, ids:nextIds});
   enterFocus(subject); zoom = subject; invalidateVis(); sel.clear(); anchor = cursor = null;
   render(); return true;
 }
@@ -5192,12 +5213,11 @@ function workspaceLabel(node) {
 }
 function getWorkspace() {
   const subject = currentSubject();
-  const real = node => node.kind !== 'spacer' && !(node === phNode && phOwner?.children.length === 1 && !node.text && !node.children.length);
   const describe = node => ({id:node.id, label:workspaceLabel(node)});
   return {ready:workspaceVersion === 1 && !migrationFailed, subjectId:subject?.id ?? null,
     focusTopics:hasFocusTopics(subject), topicViews:snapshotTopicViews(),
     zoomId:zoom === root ? null : zoom.id, label:zoom === root ? 'Manage subjects' : workspaceLabel(zoom),
-    subjects:root.children.filter(real).map(node => ({...describe(node), lectures:node.children.filter(real).map(describe)}))};
+    subjects:realTopics(root).map(node => ({...describe(node), lectures:realTopics(node).map(describe)}))};
 }
 function navigateTo(nodeId, {clearSearch = false} = {}) {
   if (destroyed || historyComposing) return false;
@@ -5246,5 +5266,5 @@ if (!persistRequested) {
 initializePublication();
 return { on, getSnapshot, revealNode, acquirePhoto: photoService.acquire, getSearchQuery, destroy, showToast: toast, reportSaveFailure, setPaneMode, commitHostHistory, runHistory, getWorkspace, navigateTo, createSubject, renameSubjects, deleteSubject, clearSubject:clearAll, prepareWorkspaceChange, setTopicFocus, beginHostAdjustment, endHostAdjustment };
 }
-window.Outliner = { version: '1.26.3', apiVersion: 1, capabilities: ['outline-reveal-v1', 'zoom-to-node-v1', 'snapshot-v1', 'photo-attachments-v1', 'node-title-lines', 'change-event', 'toggle-event', 'zoom-event', 'storage-feedback', 'toast-v1', 'pane-controls', 'header-content', 'host-history', 'subject-workspace-v2', 'subject-management-v2', 'topic-focus-v1', 'outline-focus-history-v1', 'focus-collapse-v1', 'focus-expansion-v1', 'search-query-v1', 'node-presentation-v1', 'node-presentation-v2', 'node-presentation-v3', 'numeric-stepper-v1', 'numeric-select-all-v1', 'numeric-input-commit-v1', 'adjustment-history-v1', 'expansion-level-event-v1'], createNumericStepper, bindNumericInputs, mount };
+window.Outliner = { version: '1.26.4', apiVersion: 1, capabilities: ['outline-reveal-v1', 'zoom-to-node-v1', 'snapshot-v1', 'photo-attachments-v1', 'node-title-lines', 'change-event', 'toggle-event', 'zoom-event', 'storage-feedback', 'toast-v1', 'pane-controls', 'header-content', 'host-history', 'subject-workspace-v2', 'subject-management-v2', 'topic-focus-v1', 'outline-focus-history-v1', 'focus-collapse-v1', 'focus-expansion-v1', 'search-query-v1', 'node-presentation-v1', 'node-presentation-v2', 'node-presentation-v3', 'numeric-stepper-v1', 'numeric-select-all-v1', 'numeric-input-commit-v1', 'adjustment-history-v1', 'expansion-level-event-v1'], createNumericStepper, bindNumericInputs, mount };
 })();
