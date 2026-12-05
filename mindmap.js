@@ -950,14 +950,15 @@ function translateLayout(lay,dx,dy){
 }
 function computeWorldBounds(lay){
   const walk=n=>{
-    const wb=n.worldBox=new Float64Array(8);
-    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+    const wb=n.worldBox=new Float64Array(12);
+    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity,ownTextFs=0,ownPhotoDim=0;
     if(!n.synthetic){
       if(n.kind==='spacer'){
         x0=n.x;y0=n.y;x1=n.x+n.fs;y1=n.y+n.fs*C.LINE_H;
       }else{
         x0=n.x;y0=n.y;x1=n.x+titleWidth(n);y1=n.y+n.textBlock.bottom;
         for(const run of n.textBlock.runs){
+          if(run.text&&run.fs>ownTextFs)ownTextFs=run.fs;
           const rx0=n.x+run.x-run.left,rx1=n.x+run.x+Math.max(run.width,run.right);
           const ry0=n.y+run.baseline-run.ascent,ry1=n.y+run.baseline+run.descent;
           if(rx0<x0)x0=rx0;if(rx1>x1)x1=rx1;
@@ -965,6 +966,8 @@ function computeWorldBounds(lay){
         }
         const photos=n.textBlock.photos;
         if(photos)for(const box of photos){
+          const dim=Math.max(box.w,box.h);
+          if(dim>ownPhotoDim)ownPhotoDim=dim;
           const px0=n.x+box.x,px1=px0+box.w,py0=n.y+box.y,py1=py0+box.h;
           if(px0<x0)x0=px0;if(px1>x1)x1=px1;
           if(py0<y0)y0=py0;if(py1>y1)y1=py1;
@@ -972,11 +975,18 @@ function computeWorldBounds(lay){
       }
     }
     wb[0]=wb[4]=x0;wb[1]=wb[5]=y0;wb[2]=wb[6]=x1;wb[3]=wb[7]=y1;
+    wb[8]=ownTextFs;wb[9]=ownPhotoDim;
+    let descTextFs=0,descPhotoDim=0;
     for(const c of n.children){
       const cw=walk(c);
       if(cw[4]<wb[4])wb[4]=cw[4];if(cw[5]<wb[5])wb[5]=cw[5];
       if(cw[6]>wb[6])wb[6]=cw[6];if(cw[7]>wb[7])wb[7]=cw[7];
+      const cText=cw[8]>cw[10]?cw[8]:cw[10];
+      if(cText>descTextFs)descTextFs=cText;
+      const cPhoto=cw[9]>cw[11]?cw[9]:cw[11];
+      if(cPhoto>descPhotoDim)descPhotoDim=cPhoto;
     }
+    wb[10]=descTextFs;wb[11]=descPhotoDim;
     return wb;
   };
   walk(lay.root);
@@ -1273,31 +1283,40 @@ function refreshLabelColors(lay){
   }
 }
 function labelColor(node,description=false){return node.placeholder&&!description?PLACEHOLDER_COLOR:node.inkColor??node.col;}
+const MIN_TEXT_PX=1.0,MIN_PHOTO_PX=1.5;
 let currentFont='',currentFill='';
 function drawLbls(ctx,n,vx0,vy0,vx1,vy1,scaleDpr){
   const wb=n.worldBox;
-  if(wb&&(wb[6]<vx0||wb[4]>vx1||wb[7]<vy0||wb[5]>vy1))return;
+  if(wb){
+    if(wb[6]<vx0||wb[4]>vx1||wb[7]<vy0||wb[5]>vy1)return;
+    if(wb[8]*scaleDpr<MIN_TEXT_PX&&wb[10]*scaleDpr<MIN_TEXT_PX&&wb[9]*scaleDpr<MIN_PHOTO_PX&&wb[11]*scaleDpr<MIN_PHOTO_PX)return;
+  }
   if(!n.synthetic&&n.kind!=='spacer'&&(!wb||!(wb[2]<vx0||wb[0]>vx1||wb[3]<vy0||wb[1]>vy1))){
-    for(const run of n.textBlock.runs){
-      if(run.fs*scaleDpr<1.0)continue;
-      const ry=n.y+run.baseline;
-      if(ry+run.descent<vy0||ry-run.ascent>vy1)continue;
-      const col=labelColor(n,run.description);
-      if(col!==currentFill){ctx.fillStyle=col;currentFill=col;}
-      if(run.fs<=C.MAX_SAFE_FONT){
-        const font=run.fw+' '+run.fs+'px '+C.FONT;
-        if(font!==currentFont){ctx.font=font;currentFont=font;}
-        ctx.fillText(run.text,n.x+run.x,ry);
-      }else{
-        const r=run.fs/C.MAX_SAFE_FONT;
-        ctx.save();ctx.translate(n.x+run.x,ry);ctx.scale(r,r);
-        ctx.font=run.fw+' '+C.MAX_SAFE_FONT+'px '+C.FONT;ctx.fillText(run.text,0,0);ctx.restore();
-        currentFont='';currentFill='';
+    if(!wb||wb[8]*scaleDpr>=MIN_TEXT_PX){
+      for(const run of n.textBlock.runs){
+        if(!run.text||run.fs*scaleDpr<MIN_TEXT_PX)continue;
+        const ry=n.y+run.baseline;
+        if(ry+run.descent<vy0||ry-run.ascent>vy1)continue;
+        const col=labelColor(n,run.description);
+        if(col!==currentFill){ctx.fillStyle=col;currentFill=col;}
+        if(run.fs<=C.MAX_SAFE_FONT){
+          const font=run.fw+' '+run.fs+'px '+C.FONT;
+          if(font!==currentFont){ctx.font=font;currentFont=font;}
+          ctx.fillText(run.text,n.x+run.x,ry);
+        }else{
+          const r=run.fs/C.MAX_SAFE_FONT;
+          ctx.save();ctx.translate(n.x+run.x,ry);ctx.scale(r,r);
+          ctx.font=run.fw+' '+C.MAX_SAFE_FONT+'px '+C.FONT;ctx.fillText(run.text,0,0);ctx.restore();
+          currentFont='';currentFill='';
+        }
       }
     }
     const photos=n.textBlock.photos;
-    if(photos)for(const box of photos)drawPhoto(ctx,n,box);
+    if(photos&&(!wb||wb[9]*scaleDpr>=MIN_PHOTO_PX)){
+      for(const box of photos)drawPhoto(ctx,n,box);
+    }
   }
+  if(!n.children.length||(wb&&wb[10]*scaleDpr<MIN_TEXT_PX&&wb[11]*scaleDpr<MIN_PHOTO_PX))return;
   for(const c of n.children)drawLbls(ctx,c,vx0,vy0,vx1,vy1,scaleDpr);
 }
 
@@ -2270,7 +2289,7 @@ function drawPhoto(ctx, node, box) {
   const {photo, w, h} = box, x = node.x + box.x, y = node.y + box.y;
   const scale = st.scale, dpr = window.devicePixelRatio || 1;
   const scaleDpr = scale * dpr, maxBoxPx = Math.max(w, h) * scaleDpr;
-  if (maxBoxPx < 1.5) return;
+  if (maxBoxPx < MIN_PHOTO_PX) return;
   const right = st.panX + (x + w) * scale, bottom = st.panY + (y + h) * scale;
   if (right < 0 || bottom < 0 || st.panX + x * scale > canvas.width / dpr || st.panY + y * scale > canvas.height / dpr) return;
   const aspect = photo.width / photo.height, drawWidth = Math.min(w, h * aspect), drawHeight = drawWidth / aspect;
