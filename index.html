@@ -14,7 +14,7 @@
 :root{--map-glass-bg:rgba(0,0,0,.28);--map-hud-bg:rgba(0,0,0,.32);--map-glass-ink:rgba(255,255,255,.6);--map-hud-ink:rgba(255,255,255,.5);--map-glass-hover:rgba(0,0,0,.46);--map-glass-pressed:rgba(0,0,0,.55);--map-glass-blur:8px;--map-glass-radius:6px;--map-glass-pill:100px;--map-sync-border:rgba(255,255,255,.18);--map-panel-bg:rgba(28,34,47,.94)}
 /* iPad: paint the canvas through the bottom safe area; chrome applies that inset once. */
 html.ipad-safari-shell{padding-bottom:0}
-html{scroll-padding-top:env(safe-area-inset-top,0px);height:100%}
+html{scroll-padding-top:env(safe-area-inset-top,0px);height:100%;overflow:hidden}
 *,*::before,*::after{box-sizing:inherit}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;height:100%;display:flex;flex-direction:column;overflow:hidden}
 [hidden]{display:none!important}
@@ -24,11 +24,11 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans
 .shell-button:disabled,.workspace-dialog button:disabled{cursor:default;opacity:.5}
 #errors{position:fixed;left:14px;bottom:14px;max-width:calc(100% - 28px);max-height:20vh;overflow:auto;z-index:60;pointer-events:none}
 #errors p{margin:0;padding:6px 14px;font-size:13px;line-height:20px;border-bottom:1px solid var(--line);background:var(--page);overflow-wrap:anywhere}
-#workspace{flex:1;min-height:0;min-width:0;position:relative;isolation:isolate}
+#workspace{flex:1;min-height:0;min-width:0;position:relative;isolation:isolate;overflow:hidden}
 #outline-host{position:absolute;left:0;top:0;bottom:0;min-width:0;min-height:0;width:35%;background:var(--bg);z-index:30;padding-left:env(safe-area-inset-left,0px)}
 #outline-host{pointer-events:none}
 #outline-host .page>* ,#outline-host .menu{pointer-events:auto}
-#map-pane,#map-host{position:absolute;inset:0;min-width:0;min-height:0}
+#map-pane,#map-host{position:absolute;inset:0;min-width:0;min-height:0;overflow:hidden}
 #map-host{--map-control-right:calc(16px + env(safe-area-inset-right,0px));--map-hud-top:auto;--map-hud-bottom:14px;--map-hud-max-width:none;--map-hud-height:24px;--map-reset-width:112px;--map-reset-height:44px}
 .map-controls{position:absolute;inset:0;pointer-events:none;z-index:25}
 .map-controls>button{position:absolute;right:calc(16px + env(safe-area-inset-right,0px));pointer-events:auto}
@@ -53,7 +53,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans
 .sync-group button:focus-visible{outline:2px solid var(--accent);outline-offset:-4px}
 .brand-icon .sync-group{flex:1}.brand-icon .sync-group button{flex:1;width:0!important}
 
-.brand-measure{position:absolute;visibility:hidden;pointer-events:none;width:max-content;display:flex;font-family:'Segoe UI',system-ui,-apple-system,sans-serif}
+.brand-measure{position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;width:max-content;display:flex;font-family:'Segoe UI',system-ui,-apple-system,sans-serif}
 #corner-toggle{position:absolute;left:calc(14px + env(safe-area-inset-left,0px));top:14px;width:44px;height:44px;z-index:33;padding:0;display:flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:7px;background:transparent;color:rgba(80,78,90,.45);line-height:0;cursor:pointer}
 @media(hover:hover){#corner-toggle:hover{color:rgba(60,58,80,.78);background:rgba(0,0,0,.07);border-color:rgba(0,0,0,.07)}}
 #corner-toggle:active{background:rgba(0,0,0,.13);color:rgba(40,38,60,.85)}
@@ -244,8 +244,8 @@ if(ipadSafariShell)document.documentElement.classList.add('ipad-safari-shell');
    Relative sources get an encoded v query. Absolute HTTPS pins stay unchanged.
    A tag or full commit is a pin; @main/@latest is floating. No fallback version. */
 const MODULES = {
-  outliner: { src: './outliner.js', v: '1.26.5' },
-  mindmap: { src: './mindmap.js', v: '1.21.12' }
+  outliner: { src: './outliner.js', v: '1.26.6' },
+  mindmap: { src: './mindmap.js', v: '1.21.13' }
 };
 // BEGIN SYNC FILTER
 function isBlankOutlineText(text) {
@@ -360,7 +360,7 @@ function measureBrand(invalidate=false){
     headerContent.querySelectorAll('.sync-group button').forEach(button=>button.style.width=base+'px');
   });
 }
-new ResizeObserver(()=>{if(outlineHost.dataset.paneAnimating!=='1')measureBrand();}).observe(outlineHost);
+new ResizeObserver(()=>{if(outlineHost.dataset.paneAnimating!=='1'&&outlineHost.dataset.paneResizing!=='1')measureBrand();}).observe(outlineHost);
 document.fonts?.ready.then(()=>measureBrand(true));
 document.fonts?.addEventListener('loadingdone',()=>measureBrand(true));
 const errors=new Map();
@@ -1080,7 +1080,7 @@ function setDividerTargetNow(value){
   if(next!==lastAriaNow){lastAriaNow=next;divider.setAttribute('aria-valuenow',next);}
 }
 function setDividerGeometry(boundary,hostWidth=lastHostWidth){
-  const target=ipadSafariShell?88:matchMedia('(pointer:coarse),(any-pointer:coarse)').matches?44:12,half=target/2;
+  const target=ipadSafariShell?48:matchMedia('(pointer:coarse),(any-pointer:coarse)').matches?44:12,half=target/2;
   const usable=W>=MIN_SPLIT_W&&boundary>0&&boundary<W;
   const left=Math.max(0,Math.min(Math.max(0,W-target),boundary-half));
   divider.style.left=left+'px';divider.style.setProperty('--divider-target-width',target+'px');divider.style.setProperty('--divider-line-left',(boundary-left-1)+'px');
@@ -1224,9 +1224,14 @@ function updateControlPlacement(geom) {
   if(supports('chrome-occlusion','setChromeOcclusion'))mapCall('setChromeOcclusion',{left:edge,top:0,right:0,bottom:keyboard});
   else if(map)host.style.setProperty('--map-chrome-visibility',covered?'hidden':'visible');
 }
-const invalidateControlsAndPlace=()=>{controlsLayoutEpoch++;updateControlPlacement();};
+function resetOutlineFocusScroll(){
+  if(!outlineHost.contains(document.activeElement)||window.visualViewport?.scale>1.01)return;
+  if(window.scrollX!==0||window.scrollY!==0)window.scrollTo(0,0);
+}
+const invalidateControlsAndPlace=()=>{resetOutlineFocusScroll();controlsLayoutEpoch++;updateControlPlacement();};
 mapOptions.addEventListener('scroll',updateControlPlacement,{passive:true});
 mapControls.addEventListener('scroll',updateControlPlacement,{passive:true});
+window.addEventListener('scroll',resetOutlineFocusScroll,{passive:true});
 window.visualViewport?.addEventListener('resize',invalidateControlsAndPlace);
 window.visualViewport?.addEventListener('scroll',invalidateControlsAndPlace);
 function storeWidth(value,preferred=value/W) {fraction=preferred;try{localStorage.setItem('moa:paneWidth',JSON.stringify(fraction));}catch(_){} }
@@ -1340,7 +1345,8 @@ function applyGeometry(width,left,before){
   updateControlPlacement({width,left});
 }
 function clearDrag(){
-  const previous=drag;drag=null;
+  const previous=drag,wasResizing=outlineHost.dataset.paneResizing==='1';drag=null;
+  delete outlineHost.dataset.paneResizing;
   if(!previous)return;
   if(previous.selection){
     for(const [property,value,priority]of previous.selection){
@@ -1349,6 +1355,7 @@ function clearDrag(){
     document.body.classList.remove('resizing');
   }
   if(divider.hasPointerCapture(previous.id))divider.releasePointerCapture(previous.id);
+  if(wasResizing&&outlineHost.dataset.paneAnimating!=='1')measureBrand();
 }
 // One displayed-geometry owner for buttons and divider settling.
 // R12-3: live-capable maps receive displayed rectangles, including the frozen floor.
@@ -1400,7 +1407,7 @@ divider.addEventListener('pointermove',event=>{
   if(!drag||drag.id!==event.pointerId)return;event.preventDefault();
   if(!drag.tracking){
     if(Math.abs(event.clientX-drag.x)<DRAG_SLOP)return;
-    drag.tracking=true;lastTap=null;closePaneMenus();
+    drag.tracking=true;outlineHost.dataset.paneResizing='1';lastTap=null;closePaneMenus();
     drag.selection=['user-select','-webkit-user-select'].map(property=>[property,document.body.style.getPropertyValue(property),document.body.style.getPropertyPriority(property)]);
     document.body.classList.add('resizing');document.body.style.setProperty('user-select','none');document.body.style.setProperty('-webkit-user-select','none');
   }

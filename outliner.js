@@ -1,4 +1,4 @@
-/* Outliner version 1.26.5 | apiVersion 1. Classic, single-instance mountable module. */
+/* Outliner version 1.26.6 | apiVersion 1. Classic, single-instance mountable module. */
 (function () {
 // One DOM-only numeric lifecycle, shared by the editor and optional shell adapters.
 function createNumericStepper(config){
@@ -536,15 +536,20 @@ const ipadCSS = String.raw`
 /* Latest owner iPad toolbar exception: transient press feedback, never sticky touch hover. */
 .moa-outliner.ipad-safari .ic:hover{color:var(--mute)!important;border-color:transparent!important}
 .moa-outliner.ipad-safari .ic:active{color:var(--ink)!important;border-color:var(--line)!important}
-.moa-outliner.ipad-safari .kids{padding-left:36px}
+.moa-outliner.ipad-safari .kids{padding-left:26px}
 .moa-outliner.ipad-safari .row{padding-block:calc(var(--bh) * .075)}
-/* 48px nesting: centers fall between 1px guide centers at -84.5/-36.5/+11.5px. */
-.moa-outliner.ipad-safari .dots{left:-71px;top:calc(var(--bh) * .075)}
+/* 38px nesting: centers fall between 1px guide centers at -64.5/-26.5/+11.5px. */
+.moa-outliner.ipad-safari .dots{left:-56px;top:calc(var(--bh) * .075)}
 /* Owner-approved V1.1: full glyph/width scale; vertical target fits the accepted first-line pitch. */
-.moa-outliner.ipad-safari{--arrow-width:20px;--row-control-opacity:1}
-.moa-outliner.ipad-safari .arrow{left:-22.5px;height:calc(var(--bh) * 1.15)}
-/* Owner-approved iPad gutter: give the outermost More button room while retaining guide/control geometry. */
-@container moa-outline (max-width:700px){.moa-outliner.ipad-safari .sheet,.moa-outliner.ipad-safari .head{--gutter-padding:80px}}
+.moa-outliner.ipad-safari{--arrow-width:20px;--row-control-opacity:1;--text-right:max(24px,env(safe-area-inset-right,0px))}
+.moa-outliner.ipad-safari .arrow{left:-20px;height:calc(var(--bh) * 1.15)}
+/* Compacted iPad gutter & Focus inset: keep 24px More pill clear of left edge and guides. */
+.moa-outliner.ipad-safari .sheet,.moa-outliner.ipad-safari .head{--gutter-padding:64px}
+.moa-outliner.ipad-safari .head.show,.moa-outliner.ipad-safari .head.show + .sheet{--focus-gutter-inset:10px}
+@container moa-outline (max-width:700px){
+  .moa-outliner.ipad-safari .sheet,.moa-outliner.ipad-safari .head{--gutter-padding:58px}
+  .moa-outliner.ipad-safari .head.show,.moa-outliner.ipad-safari .head.show + .sheet{--focus-gutter-inset:14px}
+}
 .moa-outliner.touch-moving .row.dragging,.moa-outliner.touch-moving .row.dragging *{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 `;
 const css = String.raw`/* REQUIREMENT (full width layout): the toolbar and breadcrumb row span the whole app width and the outline scrollbar sits at the far right edge of the app.
@@ -701,7 +706,7 @@ const css = String.raw`/* REQUIREMENT (full width layout): the toolbar and bread
 // R2 is opt-in; standalone hosts keep their original toolbar.
 // Latest owner exception: reserve the trailing column only for a visible badge; scrollport alone clears the centered divider.
 const presentationCSS=String.raw`
-.moa-outliner .page>.sheet{width:calc(100% - var(--outline-scrollport-inset,0px))}
+.moa-outliner .page>:is(.sheet,.head){width:calc(100% - var(--outline-scrollport-inset,0px))}
 .moa-outliner .row>.tw,.moa-outliner .head>.tw{min-width:42px}
 .moa-outliner .tw.map-size-active{--map-size-reserve:58px}
 .moa-outliner .tw.map-child-row-active{--map-child-row-width:24px;--map-child-row-reserve:calc(var(--map-child-row-width) + 4px)}
@@ -1122,7 +1127,7 @@ function destroy() {
   globalListeners.length = 0;
   if (headerSlot) opts.headerContent.remove(); // Supplied content/listeners belong to the host.
   ownedNodes.forEach(node => { cleanDomTree(node); node.remove(); });
-  measuredHeights.clear(); singleLineHeights.clear(); exactRowHeights.clear(); mountedWraps.clear(); els.clear(); rowHeights = prefixY = null; forcedPinNode = null; virtScrollRaf = 0; invalidateVis(); idMap.clear(); latestRootJson = observedRootJson = publishedRootJson = null; publishedOpenMap = null;
+  measuredHeights.clear(); singleLineHeights.clear(); exactRowHeights.clear(); mountedWraps.clear(); els.clear(); rowHeights = prefixY = null; forcedPinNode = null; virtScrollRaf = 0; lastTreeScrollAt = 0; invalidateVis(); idMap.clear(); latestRootJson = observedRootJson = publishedRootJson = null; publishedOpenMap = null;
   dropLine.remove(); style.remove(); container.classList.remove('ipad-safari', 'touch-moving', 'multi', 'pane-controls', 'pane-narrow', 'pane-small', 'integrated-header', 'pane-full');
   if (!hadHostClass) container.classList.remove('moa-outliner');
   subscribers.forEach(set => set.clear()); transientToggles.clear();
@@ -1166,9 +1171,11 @@ function emit(event, payload) {
   }
 }
 let paneMode = 'split';
+const isHostBusy = () => container.dataset.paneAnimating === '1' || container.dataset.paneResizing === '1';
 function setPaneMode(mode) {
   if (!['split', 'full', 'collapsed'].includes(mode)) throw new TypeError('Invalid pane mode');
   if (destroyed) return;
+  if (mode !== paneMode || isHostBusy()) stopMomentumScroll();
   const button = container.querySelector('#ol-pane-expand');
   if (button) {
     button.innerHTML = mode === 'full' ? paneMinimize : paneExpand;
@@ -1546,7 +1553,19 @@ const find = (n, id) => {
   return null;
 };
 const sel = new Set(), els = new Map(), mountedWraps = new Map(), exactRowHeights = new Map();
-let rowHeights = new Float64Array(0), prefixY = new Float64Array(1), winStart = 0, winEnd = 0, winStartOffset = 0, winEndOffset = 0, virtScrollRaf = 0, forcedPinNode = null, suppressRowHeightSync = false;
+let rowHeights = new Float64Array(0), prefixY = new Float64Array(1), winStart = 0, winEnd = 0, winStartOffset = 0, winEndOffset = 0, virtScrollRaf = 0, forcedPinNode = null, suppressRowHeightSync = false, refitClientWidth = null;
+let lastTreeScrollAt = 0, lastObservedContainerWidth = 0;
+function stopMomentumScroll() {
+  if (!ipadSafari || !lastTreeScrollAt || performance.now() - lastTreeScrollAt >= 180) return;
+  lastTreeScrollAt = 0;
+  if (virtScrollRaf) { cancelAnimationFrame(virtScrollRaf); virtScrollRaf = 0; }
+  if (!treeEl?.isConnected || treeEl.clientHeight <= 0) return;
+  const top = treeEl.scrollTop;
+  treeEl.style.overflowY = 'hidden';
+  void treeEl.clientHeight;
+  treeEl.style.overflowY = '';
+  treeEl.scrollTop = top;
+}
 let anchor = null, cursor = null, hist = [], hi = -1, tm = null, dragSet = null, menuT = [];
 // The empty placeholder bullet shown when a view has no children is only a typing target. It must never become data:
 // it is left out of every snapshot and of localStorage (replacer below), removed again when the user leaves that view without typing,
@@ -1956,14 +1975,16 @@ function treeLayoutMetrics(treeW) {
   const hostW = container.clientWidth || treeW;
   const narrow = hostW > 0 && hostW <= 700;
   const gut = hostW > 1040 ? Math.max(14, (hostW - 1040) / 2) : 14;
-  const gutterPad = narrow ? (ipadSafari ? 80 : 56) : 88;
+  const gutterPad = ipadSafari ? (narrow ? 58 : 64) : (narrow ? 56 : 88);
+  const focusInset = ipadSafari ? (narrow ? 14 : 10) : (narrow ? 8 : 0);
   const homeMode = isHome();
-  const sheetPadLeft = gut + gutterPad + (homeMode ? 0 : -22 + (narrow ? 8 : 0));
+  const sheetPadLeft = gut + gutterPad + (homeMode ? 0 : -22 + focusInset);
+  const defaultPadRight = ipadSafari ? 24 : 12;
   const sheetStyle = treeW > 0 && treeEl.isConnected ? getComputedStyle(treeEl) : null;
-  const sheetPadRight = sheetStyle ? (parseFloat(sheetStyle.paddingRight) || 12) : 12;
-  const kidsStep = ipadSafari ? 48 : 32;
+  const sheetPadRight = sheetStyle ? (parseFloat(sheetStyle.paddingRight) || defaultPadRight) : defaultPadRight;
+  const kidsStep = ipadSafari ? 38 : 32;
   const fontFam = treeW > 0 ? getBaseFontFamily() : 'sans-serif';
-  return { homeMode, sheetPadLeft, sheetPadRight, kidsStep, fontFam };
+  return { homeMode, sheetPadLeft, sheetPadRight, defaultPadRight, kidsStep, fontFam };
 }
 function estimateRowHeight(node, depth, treeWidth, metrics) {
   if (treeWidth > 0) {
@@ -2104,19 +2125,10 @@ function batchFitTextareas(list) {
   const arr = Array.isArray(list) ? list : Array.from(list);
   if (!arr.length) return;
   const active = document.activeElement, treeW = treeEl.clientWidth, canCache = treeW > 0;
-  const hostW = canCache ? container.clientWidth : 0;
-  const narrow = hostW > 0 && hostW <= 700;
-  const gut = hostW > 1040 ? Math.max(14, (hostW - 1040) / 2) : 14;
-  const gutterPad = narrow ? (ipadSafari ? 80 : 56) : 88;
-  const homeMode = isHome();
-  const sheetPadLeft = gut + gutterPad + (homeMode ? 0 : -22 + (narrow ? 8 : 0));
-  const sheetStyle = canCache ? getComputedStyle(treeEl) : null;
-  const sheetPadRight = sheetStyle ? (parseFloat(sheetStyle.paddingRight) || 12) : 12;
+  const { homeMode, sheetPadLeft, sheetPadRight, defaultPadRight, kidsStep, fontFam } = treeLayoutMetrics(canCache ? treeW : 0);
   const headW = headEl.clientWidth;
   const headStyle = headW > 0 ? getComputedStyle(headEl) : null;
-  const headPadH = headStyle ? (parseFloat(headStyle.paddingLeft) || 0) + (parseFloat(headStyle.paddingRight) || 12) : 0;
-  const kidsStep = ipadSafari ? 48 : 32;
-  const fontFam = canCache ? getBaseFontFamily() : 'sans-serif';
+  const headPadH = headStyle ? (parseFloat(headStyle.paddingLeft) || 0) + (parseFloat(headStyle.paddingRight) || defaultPadRight) : 0;
   const misses = [], missKeys = [], missSingleStyles = [];
   for (let i = 0; i < arr.length; i++) {
     const t = arr[i];
@@ -2588,6 +2600,7 @@ function drawOutline(scrollNodeId) {
   if (searching()) computeSets();
   if (!isHome() && !isOpen(zoom) && realChildren(zoom).length) { sel.clear(); anchor = cursor = null; }
   head();
+  if (!isHostBusy() && treeEl.clientWidth > 0) refitClientWidth = treeEl.clientWidth;
   rebuildHeightModel();
   if (searching() && !sShown.size) { const m = el('div', 'nomatch'); m.textContent = 'No matches'; treeEl.appendChild(m); }
   else syncVirtualWindow({ structureChanged: true });
@@ -3056,6 +3069,8 @@ function syncVirtualWindow({ structureChanged = false } = {}) {
     if (mountedWraps.size || treeEl.childElementCount) clearMountedTree();
     return;
   }
+  const treeW = treeEl.clientWidth;
+  const widthInFlight = isHostBusy() || (refitClientWidth !== null && treeW !== refitClientWidth);
   const scrollTop = Math.max(0, treeEl.scrollTop);
   const viewH = treeEl.clientHeight || 800;
   const overscanPx = Math.max(640, viewH);
@@ -3159,13 +3174,12 @@ function syncVirtualWindow({ structureChanged = false } = {}) {
   suppressRowHeightSync = true;
   try {
     syncVirtualContainer(treeEl, shownKids(zoom), false, 0);
-    if (newTextareas.length) batchFitTextareas(newTextareas);
+    if (newTextareas.length && !widthInFlight) batchFitTextareas(newTextareas);
   } finally {
     suppressRowHeightSync = false;
   }
 
-  if (newRowIndices.length && treeEl.clientWidth > 0) {
-    const treeW = treeEl.clientWidth;
+  if (newRowIndices.length && treeW > 0 && !widthInFlight) {
     const anchorTop = treeEl.scrollTop + 2;
     let changed = false, scrollDelta = 0;
     for (let i = 0; i < newRowIndices.length; i++) {
@@ -3338,10 +3352,10 @@ function aimDrop(e) {
   }
   let ref, ry, t, childIndent = 0;
   if (!p || (nx && par.get(nx) === p)) { ref = nx; ry = rects[g].top; t = { parent: par.get(nx), before: nx }; }
-  // Owner-approved leaf-gap enhancement (2026-10-16): 32px is the existing .kids margin + border + padding.
-  else if (!p.children.length && e.clientX >= rects[g - 1].left + (touchGesture?.active ? 31.5 : (32 + 10) / 2)) {
+  // Owner-approved leaf-gap enhancement (2026-10-16): 32px (38px on iPad touch) is the .kids margin + border + padding.
+  else if (!p.children.length && e.clientX >= rects[g - 1].left + (touchGesture?.active ? 26.5 : (32 + 10) / 2)) {
     if(p.photos)return;
-    ref = p; ry = rects[g - 1].bottom; childIndent = touchGesture?.active ? 48 : 32; t = { parent: p, before: null, open: true };
+    ref = p; ry = rects[g - 1].bottom; childIndent = touchGesture?.active ? 38 : 32; t = { parent: p, before: null, open: true };
   }
   else {
     const chain = []; let a = p;
@@ -4448,11 +4462,10 @@ if (integratedHeader) {
 let refitRaf = 0, refitWidth = null, refitTreeWidth = null, refitFontDirty = false;
 const runRefitFrame = () => {
   refitRaf = 0;
-  const hostAnimating = container.parentElement?.dataset?.paneAnimating === '1';
-  if (hostAnimating) { refitRaf = requestAnimationFrame(runRefitFrame); return; }
+  if (isHostBusy()) { refitRaf = requestAnimationFrame(runRefitFrame); return; }
   checkFocusGeometry();
   const width = container.getBoundingClientRect().width, treeWidth = treeEl.getBoundingClientRect().width;
-  if (!width || !treeWidth) { refitWidth = refitTreeWidth = null; return; }
+  if (!width || !treeWidth) { refitWidth = refitTreeWidth = refitClientWidth = null; return; }
   if (!refitFontDirty && width === refitWidth && treeWidth === refitTreeWidth) {
     syncVirtualWindow();
     return;
@@ -4491,7 +4504,7 @@ const runRefitFrame = () => {
     treeEl.style.minHeight = prevMinH;
   } else refitMounted();
   ownedActiveElement()?._photoCaret?.position();
-  refitWidth = width; refitTreeWidth = treeWidth; refitFontDirty = false;
+  refitWidth = width; refitTreeWidth = treeWidth; refitClientWidth = treeEl.clientWidth; refitFontDirty = false;
 };
 const refit = () => {
   if (refitRaf) return;
@@ -4507,13 +4520,27 @@ if (document.fonts && document.fonts.addEventListener) {
 // Bullet heights are measured when drawn, so they must be re-measured when the width changes; otherwise lines that wrapped
 // while the window was narrow keep their extra empty rows after it is widened again.
 listen(window, 'resize', refit);
-if (window.ResizeObserver) { resizeObserver = new ResizeObserver(() => { if (destroyed) return; refit(); }); resizeObserver.observe(container); resizeObserver.observe(treeEl); }
+if (window.ResizeObserver) {
+  lastObservedContainerWidth = container.clientWidth;
+  resizeObserver = new ResizeObserver(() => {
+    if (destroyed) return;
+    const cw = container.clientWidth;
+    if (cw !== lastObservedContainerWidth) {
+      lastObservedContainerWidth = cw;
+      stopMomentumScroll();
+    }
+    refit();
+  });
+  resizeObserver.observe(container);
+  resizeObserver.observe(treeEl);
+}
 
 // REQUIREMENT (scrollbar): see CSS .sheet. Timings (450ms idle, 36px edge zone, 0.18s fade) were chosen by the owner, do not change them.
 // Scrollbar is hidden by default; it shows while scrolling or when the cursor is near the right edge of the outline.
 const sheet = container.querySelector('#ol-tree'); let sbT, sbNear = false;
 const showSb = () => { sheet.classList.add('sb'); clearTimeout(sbT); sbT = setTimeout(() => { if (!sbNear) sheet.classList.remove('sb'); }, 450); };
 const onTreeScroll = () => {
+  lastTreeScrollAt = performance.now();
   showSb();
   const m = rowHeights.length;
   if (!m) return;
@@ -4523,7 +4550,7 @@ const onTreeScroll = () => {
   const highBound = atEnd ? Infinity : winEndOffset - vh - 160;
   if (st < winStartOffset || (st + vh > winEndOffset && !atEnd)) {
     syncVirtualWindow();
-  } else if (st < lowBound || st > highBound) {
+  } else if (!isHostBusy() && (st < lowBound || st > highBound)) {
     if (!virtScrollRaf) virtScrollRaf = requestAnimationFrame(() => { virtScrollRaf = 0; syncVirtualWindow(); });
   }
 };
@@ -5275,5 +5302,5 @@ if (!persistRequested) {
 initializePublication();
 return { on, getSnapshot, revealNode, acquirePhoto: photoService.acquire, getSearchQuery, destroy, showToast: toast, reportSaveFailure, setPaneMode, commitHostHistory, runHistory, getWorkspace, navigateTo, createSubject, renameSubjects, deleteSubject, clearSubject:clearAll, prepareWorkspaceChange, setTopicFocus, beginHostAdjustment, endHostAdjustment };
 }
-window.Outliner = { version: '1.26.5', apiVersion: 1, capabilities: ['outline-reveal-v1', 'zoom-to-node-v1', 'snapshot-v1', 'photo-attachments-v1', 'node-title-lines', 'change-event', 'toggle-event', 'zoom-event', 'storage-feedback', 'toast-v1', 'pane-controls', 'header-content', 'host-history', 'subject-workspace-v2', 'subject-management-v2', 'topic-focus-v1', 'outline-focus-history-v1', 'focus-collapse-v1', 'focus-expansion-v1', 'search-query-v1', 'node-presentation-v1', 'node-presentation-v2', 'node-presentation-v3', 'numeric-stepper-v1', 'numeric-select-all-v1', 'numeric-input-commit-v1', 'adjustment-history-v1', 'expansion-level-event-v1'], createNumericStepper, bindNumericInputs, mount };
+window.Outliner = { version: '1.26.6', apiVersion: 1, capabilities: ['outline-reveal-v1', 'zoom-to-node-v1', 'snapshot-v1', 'photo-attachments-v1', 'node-title-lines', 'change-event', 'toggle-event', 'zoom-event', 'storage-feedback', 'toast-v1', 'pane-controls', 'header-content', 'host-history', 'subject-workspace-v2', 'subject-management-v2', 'topic-focus-v1', 'outline-focus-history-v1', 'focus-collapse-v1', 'focus-expansion-v1', 'search-query-v1', 'node-presentation-v1', 'node-presentation-v2', 'node-presentation-v3', 'numeric-stepper-v1', 'numeric-select-all-v1', 'numeric-input-commit-v1', 'adjustment-history-v1', 'expansion-level-event-v1'], createNumericStepper, bindNumericInputs, mount };
 })();
