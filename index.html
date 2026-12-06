@@ -244,7 +244,7 @@ if(ipadSafariShell)document.documentElement.classList.add('ipad-safari-shell');
    Relative sources get an encoded v query. Absolute HTTPS pins stay unchanged.
    A tag or full commit is a pin; @main/@latest is floating. No fallback version. */
 const MODULES = {
-  outliner: { src: './outliner.js', v: '1.26.6' },
+  outliner: { src: './outliner.js', v: '1.26.7' },
   mindmap: { src: './mindmap.js', v: '1.21.13' }
 };
 // BEGIN SYNC FILTER
@@ -328,9 +328,9 @@ const brandMeasure=document.createElement('div');brandMeasure.className='brand-m
 brandMeasure.innerHTML='<span class="brand-title">Mind Map</span><span class="brand-credit">Made by Tharit Banchanurat</span><span style="font:400 12px IBM Plex Sans,system-ui">Sync Collapse</span>';
 const mapLabelMeasure=document.createElement('span');brandMeasure.append(mapLabelMeasure);
 workspace.append(brandMeasure);
-let brandWidths=null,brandFrame=null,lastBrandRoom=-1,lastBrandPickerText=null,controlsLayoutEpoch=0;
+let brandWidths=null,brandFrame=null,lastBrandRoom=-1,lastBrandPickerText=null,lastBrandMinControls=0,controlsLayoutEpoch=0;
 function measureBrand(invalidate=false){
-  if(invalidate){brandWidths=null;lastBrandRoom=-1;lastBrandPickerText=null;}
+  if(invalidate){brandWidths=null;lastBrandRoom=-1;lastBrandPickerText=null;lastBrandMinControls=0;}
   if(brandFrame!==null)return;
   brandFrame=requestAnimationFrame(()=>{
     brandFrame=null;if(headerContent.hidden)return;
@@ -339,13 +339,16 @@ function measureBrand(invalidate=false){
     const picker=$('lecture-picker'),pickerText=picker.textContent;
     if(brandWidths&&room===lastBrandRoom&&pickerText===lastBrandPickerText)return;
     if(!brandWidths)brandWidths=[...brandMeasure.children].map(node=>node.getBoundingClientRect().width);
+    if(pickerText!==lastBrandPickerText||!lastBrandMinControls){
+      const pickerStyle=getComputedStyle(picker);
+      mapLabelMeasure.style.font=pickerStyle.font;mapLabelMeasure.textContent=pickerText;
+      const minimumButton=Math.ceil(mapLabelMeasure.getBoundingClientRect().width+parseFloat(pickerStyle.paddingLeft)+parseFloat(pickerStyle.paddingRight)+parseFloat(pickerStyle.borderLeftWidth)+parseFloat(pickerStyle.borderRightWidth));
+      lastBrandMinControls=minimumButton*2+8;
+    }
     lastBrandRoom=room;lastBrandPickerText=pickerText;
     const [title,credit,label]=brandWidths,base=label+18;
     const full=40+Math.max(title,credit),compact=40+title,sync=base*2+4;
-    const pickerStyle=getComputedStyle(picker);
-    mapLabelMeasure.style.font=pickerStyle.font;mapLabelMeasure.textContent=pickerText;
-    const minimumButton=Math.ceil(mapLabelMeasure.getBoundingClientRect().width+parseFloat(pickerStyle.paddingLeft)+parseFloat(pickerStyle.paddingRight)+parseFloat(pickerStyle.borderLeftWidth)+parseFloat(pickerStyle.borderRightWidth));
-    const minimumControls=minimumButton*2+8;
+    const minimumControls=lastBrandMinControls;
     const controlsWidth=Math.max(minimumControls,Math.min(368,room-full-sync-16));
     const stacked=room+.5<full+16+minimumControls+sync;
     subjectControls.style.width=stacked?'100%':controlsWidth+'px';
@@ -360,7 +363,7 @@ function measureBrand(invalidate=false){
     headerContent.querySelectorAll('.sync-group button').forEach(button=>button.style.width=base+'px');
   });
 }
-new ResizeObserver(()=>{if(outlineHost.dataset.paneAnimating!=='1'&&outlineHost.dataset.paneResizing!=='1')measureBrand();}).observe(outlineHost);
+new ResizeObserver(()=>measureBrand()).observe(outlineHost);
 document.fonts?.ready.then(()=>measureBrand(true));
 document.fonts?.addEventListener('loadingdone',()=>measureBrand(true));
 const errors=new Map();
@@ -1345,7 +1348,7 @@ function applyGeometry(width,left,before){
   updateControlPlacement({width,left});
 }
 function clearDrag(){
-  const previous=drag,wasResizing=outlineHost.dataset.paneResizing==='1';drag=null;
+  const previous=drag;drag=null;
   delete outlineHost.dataset.paneResizing;
   if(!previous)return;
   if(previous.selection){
@@ -1355,7 +1358,6 @@ function clearDrag(){
     document.body.classList.remove('resizing');
   }
   if(divider.hasPointerCapture(previous.id))divider.releasePointerCapture(previous.id);
-  if(wasResizing&&outlineHost.dataset.paneAnimating!=='1')measureBrand();
 }
 // One displayed-geometry owner for buttons and divider settling.
 // R12-3: live-capable maps receive displayed rectangles, including the frozen floor.
@@ -1436,7 +1438,11 @@ function endDrag(event,cancelled=false){
   const leftEdge=O*(100-RELEASE_FRAC*100)/100,rightEdge=W-M*(100-RELEASE_FRAC*100)/100;
   if(r<leftEdge){fraction=previous.fraction;animateWidth(0,200,'collapsed');}
   else if(r>rightEdge){fraction=previous.fraction;animateWidth(W,200,'full');}
-  else{const target=clampWidth(r);storeWidth(target);animateWidth(target,r<O||r>W-M?220:200);}
+  else{
+    const target=clampWidth(r);storeWidth(target);
+    if(Math.abs(r-target)<.5){cancelNodeZoom();mode='split';layout(0,'ease',!supports('live-viewport-fit','setViewportInsets'));}
+    else animateWidth(target,220);
+  }
 }
 divider.addEventListener('pointerup',event=>endDrag(event));
 divider.addEventListener('pointercancel',event=>endDrag(event,true));

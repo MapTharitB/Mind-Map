@@ -1,4 +1,4 @@
-/* Outliner version 1.26.6 | apiVersion 1. Classic, single-instance mountable module. */
+/* Outliner version 1.26.7 | apiVersion 1. Classic, single-instance mountable module. */
 (function () {
 // One DOM-only numeric lifecycle, shared by the editor and optional shell adapters.
 function createNumericStepper(config){
@@ -1127,7 +1127,7 @@ function destroy() {
   globalListeners.length = 0;
   if (headerSlot) opts.headerContent.remove(); // Supplied content/listeners belong to the host.
   ownedNodes.forEach(node => { cleanDomTree(node); node.remove(); });
-  measuredHeights.clear(); singleLineHeights.clear(); exactRowHeights.clear(); mountedWraps.clear(); els.clear(); rowHeights = prefixY = null; forcedPinNode = null; virtScrollRaf = 0; lastTreeScrollAt = 0; invalidateVis(); idMap.clear(); latestRootJson = observedRootJson = publishedRootJson = null; publishedOpenMap = null;
+  measuredHeights.clear(); singleLineHeights.clear(); exactRowHeights.clear(); measuredTextWidths.clear(); mountedWraps.clear(); els.clear(); rowHeights = prefixY = null; forcedPinNode = null; virtScrollRaf = 0; lastTreeScrollAt = 0; invalidateVis(); idMap.clear(); latestRootJson = observedRootJson = publishedRootJson = null; publishedOpenMap = null;
   dropLine.remove(); style.remove(); container.classList.remove('ipad-safari', 'touch-moving', 'multi', 'pane-controls', 'pane-narrow', 'pane-small', 'integrated-header', 'pane-full');
   if (!hadHostClass) container.classList.remove('moa-outliner');
   subscribers.forEach(set => set.clear()); transientToggles.clear();
@@ -1189,7 +1189,7 @@ function setPaneMode(mode) {
 function paneLayout() {
   if (!opts.paneControls) return;
   const width = container.getBoundingClientRect().width;
-  if (headerSlot) headerSlot.style.minWidth = getComputedStyle(opts.headerContent).minWidth;
+  if (headerSlot) headerSlot.style.minWidth = opts.headerContent.style.minWidth || getComputedStyle(opts.headerContent).minWidth;
   container.classList.toggle('pane-narrow', width <= (integratedHeader ? 785 : 700));
   container.classList.toggle('pane-small', integratedHeader ? width < 420 : width <= 400);
 }
@@ -1901,21 +1901,34 @@ const esc = x => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&
 const el = (t, c) => { const e = document.createElement(t); if (c) e.className = c; return e; };
 // Height is measured before the web font loads, so it is re-measured once fonts are ready (see the end of the script).
 // scrollTop is reset because a leftover internal scroll offset shifts the caret upward and clips it on an empty bullet.
-const measuredHeights = new Map(), singleLineHeights = new Map();
+const measuredHeights = new Map(), singleLineHeights = new Map(), measuredTextWidths = new Map();
 let measureCtx = null, lastMeasureFont = '', baseFontFamily = '';
 function getBaseFontFamily() {
   if (!baseFontFamily && container.isConnected) baseFontFamily = getComputedStyle(container).fontFamily || 'sans-serif';
   return baseFontFamily || 'sans-serif';
+}
+function measureTextWidth(text, fontSpec) {
+  const key = `${fontSpec}|${text}`;
+  const cached = measuredTextWidths.get(key);
+  if (cached !== undefined) return cached;
+  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+  if (!measureCtx) return -1;
+  if (lastMeasureFont !== fontSpec) { measureCtx.font = fontSpec; lastMeasureFont = fontSpec; }
+  const w = measureCtx.measureText(text).width;
+  if (measuredTextWidths.size >= 20000) {
+    let n = 0;
+    for (const k of measuredTextWidths.keys()) { measuredTextWidths.delete(k); if (++n >= 5000) break; }
+  }
+  measuredTextWidths.set(key, w);
+  return w;
 }
 function canProveSingleLine(t, availWidth, fontSpec) {
   const val = t.value;
   if (val.includes('\n') || availWidth <= 40) return false;
   const sample = val.length ? val : t.placeholder;
   if (!sample) return true;
-  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
-  if (!measureCtx) return false;
-  if (lastMeasureFont !== fontSpec) { measureCtx.font = fontSpec; lastMeasureFont = fontSpec; }
-  return measureCtx.measureText(sample).width <= availWidth - 12;
+  const w = measureTextWidth(sample, fontSpec);
+  return w >= 0 && w <= availWidth - 12;
 }
 function putMeasuredHeight(key, h) {
   if (measuredHeights.has(key)) measuredHeights.delete(key);
@@ -2029,26 +2042,23 @@ function estimateRowHeight(node, depth, treeWidth, metrics) {
       return (slh !== undefined ? parseFloat(slh) : bh) + rowPadBlock;
     }
   }
-  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
   let titleLines = 0;
   const hardTitle = (titleSample || '').split('\n');
-  if (measureCtx && lastMeasureFont !== titleFont) { measureCtx.font = titleFont; lastMeasureFont = titleFont; }
   const wrapDenom = Math.max(60, titleAvail);
   for (let i = 0; i < hardTitle.length; i++) {
-    const line = hardTitle[i];
-    titleLines += line && measureCtx ? Math.max(1, Math.ceil(measureCtx.measureText(line).width / wrapDenom)) : 1;
+    const line = hardTitle[i], w = line ? measureTextWidth(line, titleFont) : -1;
+    titleLines += w >= 0 ? Math.max(1, Math.ceil(w / wrapDenom)) : 1;
   }
   const titleH = Math.max(hasDesc ? lh + 3 : bh, titleLines * lh + (hasDesc ? 3 : 6));
   if (!hasDesc) return titleH + rowPadBlock;
   const descAvail = Math.max(34, twWidth - (hasSize ? 58 : 0) - 8);
   const descFont = `400 16px ${m.fontFam}`;
-  if (measureCtx && lastMeasureFont !== descFont) { measureCtx.font = descFont; lastMeasureFont = descFont; }
   const descWrapDenom = Math.max(60, descAvail);
   const hardDesc = parts.description.split('\n');
   let descLines = 0;
   for (let i = 0; i < hardDesc.length; i++) {
-    const line = hardDesc[i];
-    descLines += line && measureCtx ? Math.max(1, Math.ceil(measureCtx.measureText(line).width / descWrapDenom)) : 1;
+    const line = hardDesc[i], w = line ? measureTextWidth(line, descFont) : -1;
+    descLines += w >= 0 ? Math.max(1, Math.ceil(w / descWrapDenom)) : 1;
   }
   const descH = Math.max(25, descLines * 22 + 3);
   return titleH + descH + rowPadBlock;
@@ -2600,7 +2610,7 @@ function drawOutline(scrollNodeId) {
   if (searching()) computeSets();
   if (!isHome() && !isOpen(zoom) && realChildren(zoom).length) { sel.clear(); anchor = cursor = null; }
   head();
-  if (!isHostBusy() && treeEl.clientWidth > 0) refitClientWidth = treeEl.clientWidth;
+  if (treeEl.clientWidth > 0) refitClientWidth = treeEl.clientWidth;
   rebuildHeightModel();
   if (searching() && !sShown.size) { const m = el('div', 'nomatch'); m.textContent = 'No matches'; treeEl.appendChild(m); }
   else syncVirtualWindow({ structureChanged: true });
@@ -3070,7 +3080,7 @@ function syncVirtualWindow({ structureChanged = false } = {}) {
     return;
   }
   const treeW = treeEl.clientWidth;
-  const widthInFlight = isHostBusy() || (refitClientWidth !== null && treeW !== refitClientWidth);
+  const widthInFlight = refitClientWidth !== null && treeW !== refitClientWidth;
   const scrollTop = Math.max(0, treeEl.scrollTop);
   const viewH = treeEl.clientHeight || 800;
   const overscanPx = Math.max(640, viewH);
@@ -4462,7 +4472,6 @@ if (integratedHeader) {
 let refitRaf = 0, refitWidth = null, refitTreeWidth = null, refitFontDirty = false;
 const runRefitFrame = () => {
   refitRaf = 0;
-  if (isHostBusy()) { refitRaf = requestAnimationFrame(runRefitFrame); return; }
   checkFocusGeometry();
   const width = container.getBoundingClientRect().width, treeWidth = treeEl.getBoundingClientRect().width;
   if (!width || !treeWidth) { refitWidth = refitTreeWidth = refitClientWidth = null; return; }
@@ -4471,7 +4480,7 @@ const runRefitFrame = () => {
     return;
   }
   clearFocusMotion();
-  paneLayout(); resizeCrumbs();
+  paneLayout(); cancelAnimationFrame(crumbRaf); crumbRaf = 0; crumbs();
   const refitMounted = () => {
     const textareas = container.querySelectorAll('#ol-tree textarea[data-id], #ol-head.show textarea');
     suppressRowHeightSync = true;
@@ -4479,6 +4488,7 @@ const runRefitFrame = () => {
     rebuildHeightModel();
     const treeW = treeEl.clientWidth;
     if (treeW > 0) {
+      refitClientWidth = treeW;
       const { indexMap, depths } = ensureVis();
       for (const [node, rowEl] of els) {
         if (!rowEl.isConnected) continue;
@@ -4495,14 +4505,8 @@ const runRefitFrame = () => {
     syncVirtualWindow();
   };
   // Preserve a visible row while batch-measuring a scrolled sheet without scrollTop clamping.
-  if (treeEl.scrollTop > 0) {
-    const prevMinH = treeEl.style.minHeight;
-    keepSheetPosition(() => {
-      treeEl.style.minHeight = treeEl.scrollHeight + 'px';
-      refitMounted();
-    });
-    treeEl.style.minHeight = prevMinH;
-  } else refitMounted();
+  if (treeEl.scrollTop > 0) keepSheetPosition(refitMounted);
+  else refitMounted();
   ownedActiveElement()?._photoCaret?.position();
   refitWidth = width; refitTreeWidth = treeWidth; refitClientWidth = treeEl.clientWidth; refitFontDirty = false;
 };
@@ -4510,7 +4514,7 @@ const refit = () => {
   if (refitRaf) return;
   refitRaf = requestAnimationFrame(runRefitFrame);
 };
-const refitFonts = () => { if (destroyed) return; measuredHeights.clear(); singleLineHeights.clear(); exactRowHeights.clear(); baseFontFamily = ''; lastMeasureFont = ''; refitFontDirty = true; refit(); resizeCrumbs(); };
+const refitFonts = () => { if (destroyed) return; measuredHeights.clear(); singleLineHeights.clear(); exactRowHeights.clear(); measuredTextWidths.clear(); baseFontFamily = ''; lastMeasureFont = ''; refitFontDirty = true; refit(); resizeCrumbs(); };
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(refitFonts);
 if (document.fonts && document.fonts.addEventListener) {
   document.fonts.addEventListener('loadingdone', refitFonts);
@@ -5302,5 +5306,5 @@ if (!persistRequested) {
 initializePublication();
 return { on, getSnapshot, revealNode, acquirePhoto: photoService.acquire, getSearchQuery, destroy, showToast: toast, reportSaveFailure, setPaneMode, commitHostHistory, runHistory, getWorkspace, navigateTo, createSubject, renameSubjects, deleteSubject, clearSubject:clearAll, prepareWorkspaceChange, setTopicFocus, beginHostAdjustment, endHostAdjustment };
 }
-window.Outliner = { version: '1.26.6', apiVersion: 1, capabilities: ['outline-reveal-v1', 'zoom-to-node-v1', 'snapshot-v1', 'photo-attachments-v1', 'node-title-lines', 'change-event', 'toggle-event', 'zoom-event', 'storage-feedback', 'toast-v1', 'pane-controls', 'header-content', 'host-history', 'subject-workspace-v2', 'subject-management-v2', 'topic-focus-v1', 'outline-focus-history-v1', 'focus-collapse-v1', 'focus-expansion-v1', 'search-query-v1', 'node-presentation-v1', 'node-presentation-v2', 'node-presentation-v3', 'numeric-stepper-v1', 'numeric-select-all-v1', 'numeric-input-commit-v1', 'adjustment-history-v1', 'expansion-level-event-v1'], createNumericStepper, bindNumericInputs, mount };
+window.Outliner = { version: '1.26.7', apiVersion: 1, capabilities: ['outline-reveal-v1', 'zoom-to-node-v1', 'snapshot-v1', 'photo-attachments-v1', 'node-title-lines', 'change-event', 'toggle-event', 'zoom-event', 'storage-feedback', 'toast-v1', 'pane-controls', 'header-content', 'host-history', 'subject-workspace-v2', 'subject-management-v2', 'topic-focus-v1', 'outline-focus-history-v1', 'focus-collapse-v1', 'focus-expansion-v1', 'search-query-v1', 'node-presentation-v1', 'node-presentation-v2', 'node-presentation-v3', 'numeric-stepper-v1', 'numeric-select-all-v1', 'numeric-input-commit-v1', 'adjustment-history-v1', 'expansion-level-event-v1'], createNumericStepper, bindNumericInputs, mount };
 })();
