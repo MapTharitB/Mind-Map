@@ -342,13 +342,13 @@ function averageTextBaselines(runs,start=0){
 function measureTextBlock(node,MD){
   if(node.kind==='spacer')return{runs:[],width:node.fs,minX:0,maxX:node.fs,bottom:node.fs*C.LINE_H,extraHeight:0};
   const source=canonicalTexts.get(node),lines=node.titleLines??[node.label],metrics=lines.map(text=>inkMetrics(text,node.fs,node.fw)),titleWidth=Math.max(...metrics.map(ink=>ink.width));
-  const runs=[],titleGreekMid=(C.BASELINE_FRAC-capCFrac(node.fs,node.fw))*node.fs,titleGreekH=node.fs*(node.fw==='bold'?0.50:0.45);
+  const runs=[],titleGreekH=node.fs*(node.fw==='bold'?0.50:0.45),titleGreekOff=(C.BASELINE_FRAC-capCFrac(node.fs,node.fw))*node.fs+titleGreekH*0.5;
   let offset=source?.titleStart??0;
   for(let i=0;i<lines.length;i++){
     const text=lines[i],ink=metrics[i],previous=runs[i-1];
     const baseline=previous?previous.baseline+textLineAdvance(previous,ink,node.fs):node.fs*C.BASELINE_FRAC;
     const inkW=/\S/.test(text)?Math.max(0,ink.left+ink.right):0;
-    const run={text,fs:node.fs,fw:node.fw,x:0,baseline,...ink,inkW,greekMid:titleGreekMid,greekH:titleGreekH,description:false};
+    const run={text,fs:node.fs,fw:node.fw,x:0,baseline,...ink,inkW,greekOff:titleGreekOff,greekH:titleGreekH,description:false};
     if(source&&text.length)runSources.set(run,{start:offset,end:offset+text.length});offset+=text.length+1;runs.push(run);
   }
   averageTextBaselines(runs);
@@ -357,13 +357,13 @@ function measureTextBlock(node,MD){
   if(node.description!==undefined){
     let offset=source?.descriptionStart??0;
     const fs=descriptionSize(node,MD),gap=fs*C.DESC_GAP_R,lines=node.description.split('\n');
-    const descGreekMid=(C.BASELINE_FRAC-capCFrac(fs,'normal'))*fs,descGreekH=fs*0.45;
+    const descGreekH=fs*0.45,descGreekOff=(C.BASELINE_FRAC-capCFrac(fs,'normal'))*fs+descGreekH*0.5;
     let previous=null;
     for(const text of lines){
       const ink=inkMetrics(text,fs,'normal');
       const y=previous?previous.baseline+textLineAdvance(previous,ink,fs):Math.max(titleBottom,baseline+title.descent)+gap+(title.descent>node.fs*0.02?title.descent*0.5:0)+Math.max(fs*C.BASELINE_FRAC,ink.ascent);
       const inkW=/\S/.test(text)?Math.max(0,ink.left+ink.right):0;
-      const run={text,fs,fw:'normal',x:0,baseline:y,...ink,inkW,greekMid:descGreekMid,greekH:descGreekH,description:true};if(source)runSources.set(run,{start:offset,end:offset+text.length});offset+=text.length+1;runs.push(run);previous=run;width=Math.max(width,ink.width);
+      const run={text,fs,fw:'normal',x:0,baseline:y,...ink,inkW,greekOff:descGreekOff,greekH:descGreekH,description:true};if(source)runSources.set(run,{start:offset,end:offset+text.length});offset+=text.length+1;runs.push(run);previous=run;width=Math.max(width,ink.width);
     }
     averageTextBaselines(runs,runs.length-lines.length);
     bottom=previous.baseline+Math.max(previous.descent,fs*(C.LINE_H-C.BASELINE_FRAC));
@@ -1242,17 +1242,19 @@ function getConnBatches(lay){
 }
 
 /* ══ DRAW (canvas) ══ */
-function drawConn(ctx,lay,vx0,vy0,vx1,vy1,scaleDpr){
+const MIN_TEXT_PX=0.25,GREEK_TEXT_PX=2.5,MIN_PHOTO_PX=0.75;
+const MIN_CONN_LW_PX=MIN_TEXT_PX*(C.BASE_LINE/C.BASE_FONT),MIN_CONN_SEG_PX=0.10;
+function drawConn(ctx,lay,vx0,vy0,vx1,vy1,invScale){
+  const minLw=MIN_CONN_LW_PX*invScale,minSeg=MIN_CONN_SEG_PX*invScale;
   ctx.lineCap='round';ctx.lineJoin='round';
   for(const b of getConnBatches(lay)){
-    if(b.maxX<vx0||b.minX>vx1||b.maxY<vy0||b.minY>vy1)continue;
-    if(b.lw*scaleDpr<0.08)continue;
-    const coords=b.coords,halfLw=b.lw*0.5;
+    if(b.lw<minLw||b.maxX<vx0||b.minX>vx1||b.maxY<vy0||b.minY>vy1)continue;
+    const coords=b.coords,halfLw=b.lw*0.5,minSpan=minSeg-b.lw;
     let opened=false;
     for(let i=0,len=coords.length;i<len;i+=4){
       const x1=coords[i],y1=coords[i+1],x2=coords[i+2],y2=coords[i+3];
       if(Math.max(x1,x2)+halfLw<vx0||Math.min(x1,x2)-halfLw>vx1||Math.max(y1,y2)+halfLw<vy0||Math.min(y1,y2)-halfLw>vy1)continue;
-      if((Math.max(Math.abs(x2-x1),Math.abs(y2-y1))+b.lw)*scaleDpr<0.5)continue;
+      if(Math.abs(x2-x1)<minSpan&&Math.abs(y2-y1)<minSpan)continue;
       if(!opened){opened=true;ctx.strokeStyle=b.col;ctx.lineWidth=b.lw;ctx.beginPath();}
       ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);
     }
@@ -1265,6 +1267,19 @@ const PLACEHOLDER_COLOR='rgb(180,178,170)';
 function alternateInk(color){
   const rgb=color.match(/\d+/g).map(Number),peak=Math.max(...rgb),factor=peak?Math.min(1.10,255/peak):1;
   return 'rgb('+rgb.map(v=>Math.round(v*factor)).join(',')+')';
+}
+function labelColor(node,description=false){return node.placeholder&&!description?PLACEHOLDER_COLOR:node.inkColor??node.col;}
+const _greekColorCache=new Map();
+function greekColor(col,bold){
+  const key=(bold?'1':'0')+col;
+  let out=_greekColorCache.get(key);
+  if(out===undefined){
+    const alpha=bold?',0.66)':',0.62)';
+    out=col.startsWith('rgb(')?'rgba('+col.slice(4,-1)+alpha:col;
+    evictCache(_greekColorCache);
+    _greekColorCache.set(key,out);
+  }
+  return out;
 }
 // Layout owns row membership. Rebuild presentation from base colors after layout or recolor.
 function refreshLabelColors(lay){
@@ -1285,43 +1300,35 @@ function refreshLabelColors(lay){
       rows.forEach(row);
     }
   }
-}
-function labelColor(node,description=false){return node.placeholder&&!description?PLACEHOLDER_COLOR:node.inkColor??node.col;}
-const MIN_TEXT_PX=1.0,GREEK_TEXT_PX=6.0,MIN_PHOTO_PX=1.5;
-const _greekColorCache=new Map();
-function greekColor(col,bold){
-  const key=(bold?'1':'0')+col;
-  let out=_greekColorCache.get(key);
-  if(out===undefined){
-    const alpha=bold?',0.44)':',0.34)';
-    out=col.startsWith('rgb(')?'rgba('+col.slice(4,-1)+alpha:col;
-    evictCache(_greekColorCache);
-    _greekColorCache.set(key,out);
-  }
-  return out;
+  const cacheGreek=n=>{
+    if(!n.synthetic&&n.kind!=='spacer'){
+      n.greekFill=greekColor(labelColor(n,false),n.fw==='bold');
+      n.descGreekFill=n.description!==undefined?greekColor(labelColor(n,true),false):'';
+    }
+    n.children.forEach(cacheGreek);
+  };
+  cacheGreek(lay.root);
 }
 let currentFont='',currentFill='';
-function drawLbls(ctx,n,vx0,vy0,vx1,vy1,scaleDpr){
+function drawLbls(ctx,n,vx0,vy0,vx1,vy1,minFs,greekFs,minPhoto){
   const wb=n.worldBox;
   if(wb){
     if(wb[6]<vx0||wb[4]>vx1||wb[7]<vy0||wb[5]>vy1)return;
-    if(wb[8]*scaleDpr<MIN_TEXT_PX&&wb[10]*scaleDpr<MIN_TEXT_PX&&wb[9]*scaleDpr<MIN_PHOTO_PX&&wb[11]*scaleDpr<MIN_PHOTO_PX)return;
+    if(wb[8]<minFs&&wb[10]<minFs&&wb[9]<minPhoto&&wb[11]<minPhoto)return;
   }
   if(!n.synthetic&&n.kind!=='spacer'&&(!wb||!(wb[2]<vx0||wb[0]>vx1||wb[3]<vy0||wb[1]>vy1))){
-    if(!wb||wb[8]*scaleDpr>=MIN_TEXT_PX){
-      const minBarH=1/scaleDpr;
+    if(!wb||wb[8]>=minFs){
       for(const run of n.textBlock.runs){
-        const px=run.fs*scaleDpr;
-        if(!run.inkW||px<MIN_TEXT_PX)continue;
+        if(!run.inkW||run.fs<minFs)continue;
         const rx=n.x+run.x-run.left;
         if(rx+run.inkW<vx0||rx>vx1)continue;
         const ry=n.y+run.baseline;
-        if(px<GREEK_TEXT_PX){
-          const bh=run.greekH>minBarH?run.greekH:minBarH,by=ry-run.greekMid-bh*0.5;
-          if(by+bh<vy0||by>vy1)continue;
-          const fill=greekColor(labelColor(n,run.description),run.fw==='bold');
+        if(run.fs<greekFs){
+          const by=ry-run.greekOff;
+          if(by+run.greekH<vy0||by>vy1)continue;
+          const fill=run.description?n.descGreekFill:n.greekFill;
           if(fill!==currentFill){ctx.fillStyle=fill;currentFill=fill;}
-          ctx.fillRect(rx,by,run.inkW,bh);
+          ctx.fillRect(rx,by,run.inkW,run.greekH);
           continue;
         }
         if(ry+run.descent<vy0||ry-run.ascent>vy1)continue;
@@ -1340,12 +1347,12 @@ function drawLbls(ctx,n,vx0,vy0,vx1,vy1,scaleDpr){
       }
     }
     const photos=n.textBlock.photos;
-    if(photos&&(!wb||wb[9]*scaleDpr>=MIN_PHOTO_PX)){
+    if(photos&&(!wb||wb[9]>=minPhoto)){
       for(const box of photos)drawPhoto(ctx,n,box);
     }
   }
-  if(!n.children.length||(wb&&wb[10]*scaleDpr<MIN_TEXT_PX&&wb[11]*scaleDpr<MIN_PHOTO_PX))return;
-  for(const c of n.children)drawLbls(ctx,c,vx0,vy0,vx1,vy1,scaleDpr);
+  if(!n.children.length||(wb&&wb[10]<minFs&&wb[11]<minPhoto))return;
+  for(const c of n.children)drawLbls(ctx,c,vx0,vy0,vx1,vy1,minFs,greekFs,minPhoto);
 }
 
 /* ══ TTF MINI-PARSER (simplified — no GPOS; HarfBuzz handles shaping) ══ */
@@ -2316,14 +2323,13 @@ function clearMapPhotos() {
 function drawPhoto(ctx, node, box) {
   const {photo, w, h} = box, x = node.x + box.x, y = node.y + box.y;
   const scale = st.scale, dpr = window.devicePixelRatio || 1;
-  const scaleDpr = scale * dpr, maxBoxPx = Math.max(w, h) * scaleDpr;
-  if (maxBoxPx < MIN_PHOTO_PX) return;
+  if (Math.max(w, h) * scale < MIN_PHOTO_PX) return;
   const right = st.panX + (x + w) * scale, bottom = st.panY + (y + h) * scale;
   if (right < 0 || bottom < 0 || st.panX + x * scale > canvas.width / dpr || st.panY + y * scale > canvas.height / dpr) return;
   const aspect = photo.width / photo.height, drawWidth = Math.min(w, h * aspect), drawHeight = drawWidth / aspect;
-  const maxDrawPx = Math.max(drawWidth, drawHeight) * scaleDpr;
+  const maxDrawCssPx = Math.max(drawWidth, drawHeight) * scale;
   const thumbKey = `${photo.id}:thumb`, existingThumb = mapPhotos.get(thumbKey);
-  if (maxDrawPx < 8 && !existingThumb?.image) {
+  if (maxDrawCssPx < 4 && !existingThumb?.image) {
     ctx.strokeStyle = labelColor(node, false);
     ctx.lineWidth = Math.max(1, 1 / scale);
     ctx.strokeRect(x, y, w, h);
@@ -2356,7 +2362,7 @@ function drawPhoto(ctx, node, box) {
     return mapPhotos.get(key);
   }
   const thumb = load('thumb', Math.min(maxEdge, 320));
-  const detail = maxEdge > 320 && maxDrawPx > 320 ? load('detail', maxEdge) : null;
+  const detail = maxEdge > 320 && maxDrawCssPx * dpr > 320 ? load('detail', maxEdge) : null;
   const image = detail?.image || thumb?.image;
   if (image) {
     ctx.drawImage(image, x + (w - drawWidth) / 2, y + (h - drawHeight) / 2, drawWidth, drawHeight);
@@ -2399,10 +2405,10 @@ function draw(){
   ctx.save();
   ctx.setTransform(scaleDpr,0,0,scaleDpr,st.panX*dpr,st.panY*dpr);
   visibleMapPhotos.clear(); mapPhotoPixels=0;
-  drawConn(ctx,st.lay,vx0,vy0,vx1,vy1,scaleDpr);
+  drawConn(ctx,st.lay,vx0,vy0,vx1,vy1,invScale);
   drawHighlights(vx0,vy0,vx1,vy1);
   ctx.textBaseline='alphabetic';currentFont='';currentFill='';
-  drawLbls(ctx,st.lay.root,vx0,vy0,vx1,vy1,scaleDpr);
+  drawLbls(ctx,st.lay.root,vx0,vy0,vx1,vy1,MIN_TEXT_PX*invScale,GREEK_TEXT_PX*invScale,MIN_PHOTO_PX*invScale);
   for(const [key,state] of mapPhotos){
     if(!visibleMapPhotos.has(key)){state.lease.release();mapPhotos.delete(key);}
   }
