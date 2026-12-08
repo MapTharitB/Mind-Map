@@ -1274,7 +1274,7 @@ function greekColor(col,bold){
   const key=(bold?'1':'0')+col;
   let out=_greekColorCache.get(key);
   if(out===undefined){
-    const alpha=bold?',0.66)':',0.62)';
+    const alpha=bold?',0.50)':',0.45)';
     out=col.startsWith('rgb(')?'rgba('+col.slice(4,-1)+alpha:col;
     evictCache(_greekColorCache);
     _greekColorCache.set(key,out);
